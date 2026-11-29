@@ -23,8 +23,7 @@
 
 ## Code Execution and Testing
 
-- use the kaimon mcp to run julia
-- use kaimon to execute and check tests
+- juliamcp to execute julia code and run julia tests
 
 ## git commits
 

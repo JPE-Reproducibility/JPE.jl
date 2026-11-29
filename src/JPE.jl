@@ -37,6 +37,7 @@ using Unicode
 using HTTP
 using JSON
 using MD5
+using SHA
 using PackageScanner
 using Random
 using CategoricalArrays
