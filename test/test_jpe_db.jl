@@ -126,6 +126,10 @@ function with_jpe_test_db(f::Function; seed::Bool = true)
             preprocess_mode         VARCHAR,
             billed_at               TIMESTAMP,
             billed_period           VARCHAR,
+            refine_document_id      VARCHAR,
+            refine_review_id        VARCHAR,
+            refine_status           VARCHAR,
+            refine_digest           VARCHAR,
             timestamp               TIMESTAMP
         )
     """)
