@@ -121,6 +121,17 @@ end
 
     # neither: error naming the file rather than a bare KeyError
     @test_throws ErrorException JPE.dv_file_checksum(Dict("id" => 4))
+
+    # Real API responses arrive as JSON.Object, not Dict -- annotating this
+    # ::Dict typechecks fine against literals here but MethodErrors against
+    # every live response, which is exactly what happened first time round.
+    live_shape = JSON.parse("""
+        {"id": 5, "filename": "x.txt",
+         "checksum": {"type": "SHA-256", "value": "cafe"}}
+    """)
+    @test !(live_shape isa Dict)
+    @test live_shape isa AbstractDict
+    @test JPE.dv_file_checksum(live_shape) == ("SHA-256", "cafe")
 end
 
 @testset "local_checksum" begin

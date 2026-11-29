@@ -45,7 +45,7 @@ Returns the algorithm name as Dataverse spells it (`"MD5"`, `"SHA-1"`,
 `"SHA-256"`, `"SHA-512"`) alongside the hex digest, so callers can hash
 local files the same way -- see [`local_checksum`](@ref).
 """
-function dv_file_checksum(datafile::Dict)
+function dv_file_checksum(datafile::AbstractDict)
     haskey(datafile, "md5") && return ("MD5", datafile["md5"])
     c = get(datafile, "checksum", nothing)
     isnothing(c) &&
