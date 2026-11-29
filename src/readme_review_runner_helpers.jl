@@ -114,7 +114,15 @@ const README_REVIEW_JSON_SCHEMA = """
 The `Cmd` for the headless README-review call. Split out from
 `run_claude_readme_review` so the flags are testable without actually
 invoking `claude` (no live API/CLI calls in tests), mirroring
-`build_claude_claims_cmd`/`build_crosscheck_cmd`.
+`PackageScanner.build_claude_claims_cmd`/`PackageScanner.build_crosscheck_cmd`.
+
+Unlike those two, this stays in JPE.jl rather than moving to
+PackageScanner.jl (see this repo's #54/#55): the Stage C/D helpers moved
+because their source had to be spliced into the generated
+`runner_precheck.jl` script, and Stage R is DE-triggered only, never
+spliced. It does reuse PackageScanner's `claude_binary` /
+`claude_jpe_config_dir` so all three stages resolve the same CLI and
+config dir.
 
 `effort` defaults to `"high"`, not Stage C/D's `"medium"`: the rubric asks
 for a long, multi-section, quote-and-cite review rather than a compact
@@ -134,7 +142,7 @@ verbatim-absolute-path heuristic, matching Stage C/D's documented reasoning
 for the same flag.
 """
 function build_claude_readme_review_cmd(readme_path::String, package_dir::String; effort::String = "high")
-    bin = claude_binary()
+    bin = PackageScanner.claude_binary()
     isnothing(bin) && error("claude CLI not found on PATH")
 
     prompt = """
@@ -153,7 +161,7 @@ function build_claude_readme_review_cmd(readme_path::String, package_dir::String
          --output-format json --tools Read,Glob,Grep --safe-mode --effort $effort
          --add-dir $package_dir
          --json-schema $README_REVIEW_JSON_SCHEMA`,
-        "CLAUDE_CONFIG_DIR" => claude_jpe_config_dir(),
+        "CLAUDE_CONFIG_DIR" => PackageScanner.claude_jpe_config_dir(),
     )
 end
 
