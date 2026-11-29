@@ -30,12 +30,71 @@ function dv_get_dataset_metadata(doi::String)
 end
 
 
+"""
+    dv_file_checksum(datafile::Dict) -> (type, value)
+
+Read a `dataFile`'s checksum, whatever algorithm the instance uses.
+
+Dataverse only emits the flat `dataFile["md5"]` field when the installation's
+hash algorithm is MD5; otherwise the digest lives in
+`dataFile["checksum"] = {"type" => ..., "value" => ...}` and there is no MD5
+anywhere in the response. demo.dataverse.org now returns SHA-256, which is
+what made every `dataFile["md5"]` lookup here throw `KeyError("md5")`.
+
+Returns the algorithm name as Dataverse spells it (`"MD5"`, `"SHA-1"`,
+`"SHA-256"`, `"SHA-512"`) alongside the hex digest, so callers can hash
+local files the same way -- see [`local_checksum`](@ref).
+"""
+function dv_file_checksum(datafile::Dict)
+    haskey(datafile, "md5") && return ("MD5", datafile["md5"])
+    c = get(datafile, "checksum", nothing)
+    isnothing(c) &&
+        error("dataFile $(get(datafile, "id", "?")) has neither an \"md5\" field nor a \"checksum\" object")
+    return (c["type"], c["value"])
+end
+
+"""
+    local_checksum(path::String, algorithm::String) -> String
+
+Hex digest of `path` under the algorithm Dataverse reported for the dataset
+(see [`dv_file_checksum`](@ref)), so local and remote digests are comparable.
+Errors on an algorithm we can't compute rather than returning a digest that
+would silently never match.
+"""
+function local_checksum(path::String, algorithm::String)
+    bytes = read(path)
+    algorithm == "MD5"     && return bytes2hex(md5(bytes))
+    algorithm == "SHA-1"   && return bytes2hex(sha1(bytes))
+    algorithm == "SHA-256" && return bytes2hex(sha256(bytes))
+    algorithm == "SHA-512" && return bytes2hex(sha512(bytes))
+    error("unsupported Dataverse checksum algorithm \"$algorithm\" -- cannot verify $path")
+end
+
+"""
+    dv_checksum_algorithm(dv_files) -> String
+
+The single algorithm used across a dataset's files. All files on an
+installation share its hash algorithm, so a mix means something is wrong and
+is worth erroring on rather than silently comparing digests of different
+kinds (which would classify every file as a mismatch).
+"""
+function dv_checksum_algorithm(dv_files)
+    algos = unique(f.checksum_type for f in dv_files)
+    length(algos) == 1 ||
+        error("dataset mixes checksum algorithms $(algos) -- cannot verify against local files")
+    return algos[1]
+end
+
 function dv_get_file_list(meta::Dict)
-    return [(
-        filename = f["dataFile"]["filename"],
-        filesize = f["dataFile"]["filesize"],
-        md5      = f["dataFile"]["md5"]
-    ) for f in meta["files"]]
+    return [begin
+        algo, digest = dv_file_checksum(f["dataFile"])
+        (
+            filename = f["dataFile"]["filename"],
+            filesize = f["dataFile"]["filesize"],
+            md5      = digest,
+            checksum_type = algo,
+        )
+    end for f in meta["files"]]
 end
 
 function dv_get_publication_citation(meta::Dict)
@@ -48,13 +107,19 @@ end
 """
     _hash_tree(base::String; exclude_prefixes = String[])
 
-Walk `base`, md5-hashing every file except `__MACOSX`/dotdirs, `.zip` files
+Walk `base`, hashing every file except `__MACOSX`/dotdirs, `.zip` files
 sitting directly in `base`, and anything under `exclude_prefixes` (absolute
 paths). Shared by both branches of [`local_file_md5s`](@ref) — hashing an
 in-place package and hashing a `zip_extract_to_scratch` scratch dir are the
 same walk, just rooted differently.
+
+`algorithm` must match what the Dataverse instance reports for the dataset
+being compared against (see [`dv_file_checksum`](@ref)); hashing with a
+different one yields digests that never match, which would read as "every
+file differs" rather than as an error.
 """
-function _hash_tree(base::String; exclude_prefixes::Vector{String} = String[])
+function _hash_tree(base::String; exclude_prefixes::Vector{String} = String[],
+                    algorithm::String = "MD5")
     result = Dict{String, @NamedTuple{path::String, basename::String}}()
     for (dirpath, _, files) in walkdir(base)
         if contains(dirpath, "__MACOSX") || any(startswith(p, ".") for p in splitpath(dirpath))
@@ -70,7 +135,7 @@ function _hash_tree(base::String; exclude_prefixes::Vector{String} = String[])
             end
             fullpath = joinpath(dirpath, file)
             relpath_ = relpath(fullpath, base)
-            hash = bytes2hex(md5(read(fullpath)))
+            hash = local_checksum(fullpath, algorithm)
             result[hash] = (path = relpath_, basename = file)
         end
     end
@@ -90,25 +155,31 @@ sitting next to the zip in `root` itself. Otherwise (0 or >1 zips — already
 unzipped, or a left-over from a prior run) `root` is hashed in place, with
 `exclude` applied directly against what's already on disk.
 """
-function local_file_md5s(root::String; exclude::Vector{String} = String[])
+function local_file_md5s(root::String; exclude::Vector{String} = String[],
+                         algorithm::String = "MD5")
     zips = filter(f -> isfile(f) && endswith(lowercase(f), ".zip"), readdir(root, join = true))
 
     if length(zips) == 1
         scratch = zip_extract_to_scratch(zips[1]; exclude = exclude)
         try
-            merge(_hash_tree(root), _hash_tree(scratch))
+            merge(_hash_tree(root; algorithm = algorithm),
+                  _hash_tree(scratch; algorithm = algorithm))
         finally
             rm_retry(scratch)
         end
     else
         length(zips) == 0 || @warn "local_file_md5s: expected exactly one zip in $root, found $(length(zips)) — hashing what's already on disk without extracting any of them."
-        _hash_tree(root; exclude_prefixes = [joinpath(root, e) for e in exclude])
+        _hash_tree(root; exclude_prefixes = [joinpath(root, e) for e in exclude],
+                   algorithm = algorithm)
     end
 end
 
 function dv_check_replication_package(meta::Dict, local_root::String; exclude::Vector{String} = String[])
     dv_files  = dv_get_file_list(meta)
-    local_md5s = local_file_md5s(local_root; exclude = exclude)
+    # Hash locally with whatever algorithm the instance used, or every digest
+    # mismatches and the report reads as "no file matches" instead of erroring.
+    algorithm = dv_checksum_algorithm(dv_files)
+    local_md5s = local_file_md5s(local_root; exclude = exclude, algorithm = algorithm)
     dv_md5s = Dict(f.md5 => f.filename for f in dv_files)
 
     matched       = [(dv_name = dv_md5s[md5], local_path = info.path) 
@@ -990,8 +1061,8 @@ function _dv_resolve_replacements(doi::AbstractString, replacements::AbstractDic
                 directory_label = get(f, "directoryLabel", ""),
                 description = get(f, "description", ""),
                 categories = get(f, "categories", String[]),
-                dv_md5 = f["dataFile"]["md5"],
-                local_md5 = bytes2hex(md5(read(new_path))),
+                dv_md5 = dv_file_checksum(f["dataFile"])[2],
+                local_md5 = local_checksum(new_path, dv_file_checksum(f["dataFile"])[1]),
                 local_size = filesize(new_path),
                 status = status,
             ))
@@ -1084,7 +1155,12 @@ function dv_replace_files(doi::AbstractString, replacements::AbstractDict{<:Abst
             if resp.status == 200 && body["status"] == "OK"
                 new_file = body["data"]["files"][1]
                 directory_ok[i] = get(new_file, "directoryLabel", "") == r.directory_label
-                md5_ok[i] = new_file["dataFile"]["md5"] == r.local_md5
+                # Re-hash locally under whatever algorithm the instance reports
+                # rather than trusting the plan's precomputed digest: the plan
+                # is built before upload, so on an instance whose algorithm
+                # isn't MD5 the two would never match.
+                dv_algo, dv_digest = dv_file_checksum(new_file["dataFile"])
+                md5_ok[i] = dv_digest == local_checksum(r.new_path, dv_algo)
                 result_status[i] = "ok"
             else
                 result_status[i] = "API error ($(resp.status)): $(get(body, "message", String(resp.body)))"
@@ -1233,7 +1309,12 @@ function dv_add_files(doi::AbstractString, additions::AbstractDict{<:AbstractStr
                 new_file = body["data"]["files"][1]
                 new_file_id[i] = new_file["dataFile"]["id"]
                 directory_ok[i] = get(new_file, "directoryLabel", "") == r.directory_label
-                md5_ok[i] = new_file["dataFile"]["md5"] == r.local_md5
+                # Re-hash locally under whatever algorithm the instance reports
+                # rather than trusting the plan's precomputed digest: the plan
+                # is built before upload, so on an instance whose algorithm
+                # isn't MD5 the two would never match.
+                dv_algo, dv_digest = dv_file_checksum(new_file["dataFile"])
+                md5_ok[i] = dv_digest == local_checksum(r.new_path, dv_algo)
                 result_status[i] = "ok"
             else
                 result_status[i] = "API error ($(resp.status)): $(get(body, "message", String(resp.body)))"
