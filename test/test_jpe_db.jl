@@ -58,10 +58,13 @@ function with_jpe_test_db(f::Function; seed::Bool = true)
             is_HPC                BOOLEAN,
             file_request_id_pkg   VARCHAR,
             file_request_id_paper VARCHAR,
+            file_request_id_paper_source VARCHAR,
             file_request_url_pkg  VARCHAR,
             file_request_url_paper VARCHAR,
+            file_request_url_paper_source VARCHAR,
             file_request_path     VARCHAR,
             paper_path            VARCHAR,
+            paper_source_path     VARCHAR,
             repl_package_path     VARCHAR,
             file_request_path_full VARCHAR,
             doi                   VARCHAR,
@@ -69,6 +72,7 @@ function with_jpe_test_db(f::Function; seed::Bool = true)
             first_arrival_date    DATE,
             date_with_authors     DATE,
             date_published        DATE,
+            replicator_gift_sent_at TIMESTAMP,
             timestamp             TIMESTAMP
         )
     """)
@@ -105,11 +109,14 @@ function with_jpe_test_db(f::Function; seed::Bool = true)
             runtime_code_hours      NUMERIC,
             file_request_id_pkg     VARCHAR,
             file_request_id_paper   VARCHAR,
+            file_request_id_paper_source VARCHAR,
             file_request_url        VARCHAR,
             file_request_url_pkg    VARCHAR,
             file_request_url_paper  VARCHAR,
+            file_request_url_paper_source VARCHAR,
             file_request_path       VARCHAR,
             paper_path              VARCHAR,
+            paper_source_path       VARCHAR,
             repl_package_path       VARCHAR,
             file_request_path_full  VARCHAR,
             fr_path_full            VARCHAR,
@@ -263,6 +270,37 @@ end
         # dropbox_password column exists and starts as missing
         @test hasproperty(it, :dropbox_password)
         @test ismissing(it[1, :dropbox_password])
+    end
+
+end
+
+@testset "with_jpe_test_db: schema matches db_get_table_schema" begin
+
+    # The helper's CREATE TABLE statements above are hand-written, so they
+    # drift silently whenever a column is added to db_get_table_schema. When
+    # that happens the failure surfaces far from the cause -- adding
+    # refine_status to iterations made the is_confidential testset die with
+    # "column name :refine_status not found in the data frame" from inside
+    # ps(), not from anything about confidentiality. This compares the two
+    # directly so the next drift names the missing column.
+    #
+    # One-directional on purpose: the helper may define extra columns the
+    # real schema lacks (harmless), but every real column must exist here or
+    # production code that selects it breaks under test.
+    with_jpe_test_db() do
+        for table in ["papers", "iterations"]
+            expected = Set(k for k in keys(JPE.db_get_table_schema(table)) if k != "_primary_key")
+            actual = Set(JPE.with_db() do con
+                DataFrame(DBInterface.execute(con, """
+                    SELECT column_name FROM information_schema.columns
+                    WHERE table_name = '$table'
+                """)).column_name
+            end)
+            missing_cols = sort(collect(setdiff(expected, actual)))
+            @test isempty(missing_cols)
+            isempty(missing_cols) ||
+                @info "test DB '$table' is missing columns present in db_get_table_schema" missing_cols
+        end
     end
 
 end
