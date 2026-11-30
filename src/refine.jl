@@ -126,7 +126,7 @@ function refine_upload_document(filepath::String)
     resp = HTTP.post("$REFINE_BASE_URL/documents/upload",
                       ["Authorization" => "Bearer $token", "X-Refine-Organization" => REFINE_ORGANIZATION],
                       form)
-    data = JSON.parse(String(resp.body))
+    data = JSON.parse(String(resp.body); dicttype=Dict)
 
     events_url = "$REFINE_BASE_URL/documents/upload/events/$(data["task_id"])?token=$token&organization=$REFINE_ORGANIZATION"
     result = refine_read_sse(events_url)
@@ -146,7 +146,7 @@ function refine_start_processing(document_id::String)
                       ["Authorization" => "Bearer $token", "Content-Type" => "application/json",
                        "X-Refine-Organization" => REFINE_ORGANIZATION],
                       JSON.json(Dict("preview" => false)))
-    data = JSON.parse(String(resp.body))
+    data = JSON.parse(String(resp.body); dicttype=Dict)
     return data["review_id"]
 end
 
@@ -159,7 +159,7 @@ function refine_get_review(review_id::String)
     token = refine_token()
     resp = HTTP.get("$REFINE_BASE_URL/reviews/$review_id",
                      ["Authorization" => "Bearer $token", "X-Refine-Organization" => REFINE_ORGANIZATION])
-    return JSON.parse(String(resp.body))
+    return JSON.parse(String(resp.body); dicttype=Dict)
 end
 
 """

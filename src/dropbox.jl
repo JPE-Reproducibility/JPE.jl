@@ -244,7 +244,7 @@ function dbox_get_folder_size(path)
         JSON.json(Dict("path" => api_path, "recursive" => true))
     )
     
-    data = JSON.parse(String(response.body))
+    data = JSON.parse(String(response.body); dicttype=Dict)
     
     total_size = 0
     for entry in data["entries"]
@@ -261,7 +261,7 @@ function dbox_get_folder_size(path)
             JSON.json(Dict("cursor" => data["cursor"]))
         )
         
-        data = JSON.parse(String(response.body))
+        data = JSON.parse(String(response.body); dicttype=Dict)
         
         for entry in data["entries"]
             if entry[".tag"] == "file"
@@ -281,7 +281,7 @@ function dbox_list_shared_links()
          "Content-Type" => "application/json"],
         "{}"
     )
-    data = JSON.parse(String(resp.body))
+    data = JSON.parse(String(resp.body); dicttype=Dict)
     for link in data["links"]
         println(link["url"])
         println("  path: ", get(link, "path_lower", "N/A"))

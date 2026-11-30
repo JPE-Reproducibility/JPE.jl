@@ -20,7 +20,7 @@ function dv_get_dataset_metadata(doi::String)
     url = "$(dvserver())/api/datasets/:persistentId/versions/:latest?persistentId=$(doi)"
     headers = Dict("X-Dataverse-key" => dvtoken())
     response = HTTP.get(url, headers)
-    result = JSON.parse(String(response.body))
+    result = JSON.parse(String(response.body); dicttype=Dict)
     
     if result["status"] == "OK"
         return result["data"]
@@ -403,7 +403,7 @@ function dv_fetch_all_datasets(; subtree::String="JPE", include_size = true)
             error("Failed at start=$start: HTTP $(response.status)")
         end
 
-        data = JSON.parse(String(response.body))
+        data = JSON.parse(String(response.body); dicttype=Dict)
         items = data["data"]["items"]
 
         if isempty(items)
@@ -436,7 +436,7 @@ function dv_get_dataset_total_size(persistent_id::String)
             return missing
         end
 
-        metadata = JSON.read(response.body)
+        metadata = JSON.parse(String(response.body); dicttype=Dict)
         files = get(metadata["data"]["latestVersion"], "files", [])
         if isempty(files)
             return 0.0
@@ -554,7 +554,7 @@ function dv_get_dataset_by_doi(doi::String, token::String)
     response = HTTP.get(url, headers)
 
     # Parse the JSON response
-    dataset = JSON.read(response.body)
+    dataset = JSON.parse(String(response.body); dicttype=Dict)
 
     # Return the dataset (or nothing if not found)
     return dataset["data"]  # Dataset details
@@ -610,7 +610,7 @@ function dv_get_versions(doi)
     url = "$(dvserver())/api/datasets/:persistentId/versions?persistentId=$(doi)"
     headers = Dict("X-Dataverse-key" => dvtoken())
     response = HTTP.get(url, headers)
-    result = JSON.read(response.body, Dict)
+    result = JSON.parse(String(response.body); dicttype=Dict)
     
     if result["status"] == "OK"
         return result["data"]
@@ -625,7 +625,7 @@ function dv_get_dataset_files(persistent_id::String; base_url::String = dvserver
     url = "$(base_url)/api/datasets/:persistentId/versions/:latest/files?persistentId=$(persistent_id)"
     headers = Dict("X-Dataverse-key" => api_token)
     response = HTTP.get(url, headers)
-    result = JSON.parse(String(response.body))
+    result = JSON.parse(String(response.body); dicttype=Dict)
 
     if result["status"] == "OK"
         return result["data"]
@@ -682,7 +682,7 @@ function _dv_makedatacount_metric(package_doi::AbstractString, metric::AbstractS
     for attempt in 1:retries
         try
             response = HTTP.get(url, headers)
-            result = JSON.parse(String(response.body))
+            result = JSON.parse(String(response.body); dicttype=Dict)
             return result["data"][metric]
         catch e
             attempt == retries && rethrow(e)
@@ -711,7 +711,7 @@ dv_views_unique(package_doi::AbstractString; retries::Int = 4) =
 function openalex_citations(article_doi::AbstractString)
     url = "https://api.openalex.org/works/https://doi.org/$(article_doi)?mailto=jpe.dataeditor@gmail.com"
     response = HTTP.get(url)
-    result = JSON.parse(String(response.body))
+    result = JSON.parse(String(response.body); dicttype=Dict)
     result["cited_by_count"]
 end
 
@@ -727,7 +727,7 @@ so Crossref is the trusted source for dates here, not OpenAlex.
 function crossref_pub_date(doi::AbstractString)
     url = "https://api.crossref.org/works/$(doi)"
     response = HTTP.get(url)
-    result = JSON.parse(String(response.body))
+    result = JSON.parse(String(response.body); dicttype=Dict)
     parts = get(get(result["message"], "published", Dict()), "date-parts", [[nothing]])[1]
     isnothing(parts[1]) && return missing
     y = parts[1]
@@ -756,7 +756,7 @@ function dv_jpe_journal_articles(; since::Date = Date(2020, 1, 1))
     issn = "0022-3808"
     url = "https://api.crossref.org/journals/$(issn)/works?filter=from-pub-date:$(since),type:journal-article&rows=1000&select=DOI,title,published,author"
     response = HTTP.get(url)
-    result = JSON.parse(String(response.body))
+    result = JSON.parse(String(response.body); dicttype=Dict)
     items = result["message"]["items"]
 
     rows = NamedTuple[]
@@ -1150,7 +1150,7 @@ function dv_replace_files(doi::AbstractString, replacements::AbstractDict{<:Abst
                 "jsonData" => JSON.json(json_data),
             ))
             resp = HTTP.post("$(base_url)/api/files/$(r.file_id)/replace", headers, form; status_exception = false, retry = false)
-            body = JSON.parse(String(resp.body))
+            body = JSON.parse(String(resp.body); dicttype=Dict)
 
             if resp.status == 200 && body["status"] == "OK"
                 new_file = body["data"]["files"][1]
@@ -1303,7 +1303,7 @@ function dv_add_files(doi::AbstractString, additions::AbstractDict{<:AbstractStr
                 "jsonData" => JSON.json(json_data),
             ))
             resp = HTTP.post("$(base_url)/api/datasets/:persistentId/add?persistentId=$(doi)", headers, form; status_exception = false, retry = false)
-            body = JSON.parse(String(resp.body))
+            body = JSON.parse(String(resp.body); dicttype=Dict)
 
             if resp.status == 200 && body["status"] == "OK"
                 new_file = body["data"]["files"][1]
@@ -1450,13 +1450,13 @@ function backfill_paper_dois(; dry_run::Bool = true, base_url::String = dvserver
                 "$(base_url)/api/datasets/:persistentId/editMetadata?persistentId=$(r.package_doi)&replace=true",
                 headers, JSON.json(body); status_exception = false, retry = false,
             )
-            parsed = JSON.parse(String(resp.body))
+            parsed = JSON.parse(String(resp.body); dicttype=Dict)
             if resp.status == 200 && parsed["status"] == "OK"
                 pub_resp = HTTP.post(
                     "$(base_url)/api/datasets/:persistentId/actions/:publish?persistentId=$(r.package_doi)&type=minor",
                     headers; status_exception = false, retry = false,
                 )
-                pub_parsed = JSON.parse(String(pub_resp.body))
+                pub_parsed = JSON.parse(String(pub_resp.body); dicttype=Dict)
                 if pub_resp.status == 200 && pub_parsed["status"] == "OK"
                     insert_paper_doi!(r.paper_id, r.article_doi)
                     result_status[i] = "ok"
