@@ -127,6 +127,7 @@ function with_jpe_test_db(f::Function; seed::Bool = true)
             first_arrival_date      DATE,
             date_with_authors       DATE,
             date_arrived_from_authors DATE,
+            date_preprocessed       DATE,
             date_assigned_repl      DATE,
             date_completed_repl     DATE,
             date_decision_de        DATE,
@@ -340,6 +341,142 @@ end
         @test !ismissing(it[1, :date_assigned_repl])
     end
 
+end
+
+@testset "db_statuses: preprocessed sits between author_back_de and with_replicator" begin
+    s = JPE.db_statuses()
+    @test "preprocessed" in s
+    @test findfirst(==("author_back_de"), s) < findfirst(==("preprocessed"), s) < findfirst(==("with_replicator"), s)
+end
+
+@testset "db_filter_status: variadic form (3+ statuses)" begin
+    with_jpe_test_db(seed = false) do
+        today_str = string(Dates.today())
+        JPE.robust_db_operation() do con
+            DBInterface.execute(con, """
+                INSERT INTO papers (
+                    paper_id, journal, paper_slug, status, round,
+                    first_arrival_date, date_with_authors
+                ) VALUES
+                    ('11111111', 'JPE', 'A-11111111', 'author_back_de',    1, '$today_str', '$today_str'),
+                    ('22222222', 'JPE', 'B-22222222', 'preprocessed',      1, '$today_str', '$today_str'),
+                    ('33333333', 'JPE', 'C-33333333', 'replicator_back_de',1, '$today_str', '$today_str'),
+                    ('44444444', 'JPE', 'D-44444444', 'with_author',       1, '$today_str', '$today_str')
+            """)
+        end
+
+        p = JPE.db_filter_status("author_back_de", "preprocessed", "replicator_back_de")
+        @test Set(p.paper_id) == Set(["11111111", "22222222", "33333333"])
+
+        @test_throws ArgumentError JPE.db_filter_status("author_back_de", "not_a_real_status", "preprocessed")
+    end
+end
+
+@testset "de_waiting: covers all three DE-owned queues" begin
+    with_jpe_test_db(seed = false) do
+        today_str = string(Dates.today())
+        JPE.robust_db_operation() do con
+            DBInterface.execute(con, """
+                INSERT INTO papers (
+                    paper_id, journal, paper_slug, status, round,
+                    first_arrival_date, date_with_authors
+                ) VALUES
+                    ('11111111', 'JPE', 'A-11111111', 'author_back_de',    1, '$today_str', '$today_str'),
+                    ('22222222', 'JPE', 'B-22222222', 'preprocessed',      1, '$today_str', '$today_str'),
+                    ('33333333', 'JPE', 'C-33333333', 'replicator_back_de',1, '$today_str', '$today_str'),
+                    ('44444444', 'JPE', 'D-44444444', 'with_author',       1, '$today_str', '$today_str')
+            """)
+        end
+
+        d = JPE.de_waiting()
+        @test Set(d.paper_id) == Set(["11111111", "22222222", "33333333"])
+        @test "44444444" ∉ d.paper_id
+    end
+end
+
+@testset "update_paper_status: author_back_de -> preprocessed sets date_preprocessed" begin
+    with_jpe_test_db() do
+        JPE.update_paper_status("99999999", "author_back_de", "preprocessed") do con
+            DBInterface.execute(con, """
+                UPDATE iterations
+                SET date_preprocessed = ?
+                WHERE paper_id = '99999999' AND round = 1
+            """, [Dates.today()])
+        end
+
+        p = db_filter_paper("99999999")
+        @test p[1, :status] == "preprocessed"
+
+        it = JPE.db_filter_iteration("99999999", 1)
+        @test !ismissing(it[1, :date_preprocessed])
+    end
+end
+
+@testset "mark_preprocessed!: transitions status and sets the date" begin
+    with_jpe_test_db() do
+        JPE.mark_preprocessed!("99999999", 1)
+
+        p = db_filter_paper("99999999")
+        @test p[1, :status] == "preprocessed"
+
+        it = JPE.db_filter_iteration("99999999", 1)
+        @test !ismissing(it[1, :date_preprocessed])
+    end
+end
+
+@testset "mark_preprocessed!: errors from a status other than author_back_de" begin
+    with_jpe_test_db() do
+        JPE.mark_preprocessed!("99999999", 1)  # now "preprocessed"
+        @test_throws Exception JPE.mark_preprocessed!("99999999", 1)  # no longer author_back_de
+    end
+end
+
+@testset "repair_paper_status: infers preprocessed from date_preprocessed alone" begin
+    with_jpe_test_db() do
+        # Set the iteration dates a "preprocessed" paper should have, but leave
+        # the stored status column stale at "author_back_de" -- repair_paper_status
+        # must re-derive "preprocessed" from date_preprocessed/date_assigned_repl,
+        # not from the stale column.
+        JPE.robust_db_operation() do con
+            DBInterface.execute(con, """
+                UPDATE iterations
+                SET date_arrived_from_authors = ?, date_preprocessed = ?
+                WHERE paper_id = '99999999' AND round = 1
+            """, [Dates.today(), Dates.today()])
+        end
+
+        success, old_status, new_status, msg = JPE.repair_paper_status("99999999")
+        @test success
+        @test old_status == "author_back_de"
+        @test new_status == "preprocessed"
+
+        p = db_filter_paper("99999999")
+        @test p[1, :status] == "preprocessed"
+    end
+end
+
+@testset "preprocess_completed: local mode is trivially done" begin
+    with_jpe_test_db() do
+        JPE.robust_db_operation() do con
+            DBInterface.execute(con, """
+                UPDATE iterations SET preprocess_mode = 'local'
+                WHERE paper_id = '99999999' AND round = 1
+            """)
+        end
+        @test JPE.preprocess_completed("99999999", 1) == true
+    end
+end
+
+@testset "preprocess_completed: unset preprocess_mode is not done" begin
+    with_jpe_test_db() do
+        @test JPE.preprocess_completed("99999999", 1) == false
+    end
+end
+
+@testset "preprocess_completed: missing iteration row is not done" begin
+    with_jpe_test_db() do
+        @test JPE.preprocess_completed("99999999", 7) == false  # round 7 doesn't exist
+    end
 end
 
 @testset "with_jpe_test_db: dropbox_password round-trip" begin
