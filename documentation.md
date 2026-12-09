@@ -143,7 +143,7 @@ end
 ### 4. Python modules loaded at startup
 - `@pyinclude` in `__init__()` loads `db_filerequests.py` and `gmail_client.py`
 - After editing Python files, you must restart Julia and re-`using JPE`
-- PyCall must point to the pyenv virtualenv Python; fix with `ENV["PYTHON"] = "..."` + `Pkg.build("PyCall")`
+- PyCall must point to the uv-managed `.venv` Python; fix with `ENV["PYTHON"] = "..."` + `Pkg.build("PyCall")`
 
 ### 5. R/googlesheets4 auth is cached
 - Credentials cached in `~/.config/googlesheets4/`
@@ -256,7 +256,7 @@ db_reconnect()                      # reopen
 ## Common Gotchas
 
 1. **`JPE_DB` not set** — module throws on load before `__init__` runs.
-2. **PyCall wrong Python** — `ModuleNotFoundError` at startup. Fix: `ENV["PYTHON"] = pyenv_shims_path; Pkg.build("PyCall")` then restart Julia.
+2. **PyCall wrong Python** — `ModuleNotFoundError` at startup. Fix: `ENV["PYTHON"] = "/path/to/JPE.jl/.venv/bin/python"; Pkg.build("PyCall")` then restart Julia.
 3. **Dropbox token stale** — `"Invalid access token"` error. Call `dbox_set_token()` manually or restart module.
 4. **GitHub no org access** — `"Resource not accessible"`. Fix: `gh auth refresh -s admin:org`.
 5. **GitHub repos are public** — created with `--public` for pricing. GitHub Secrets are still fully encrypted and safe in public repos.

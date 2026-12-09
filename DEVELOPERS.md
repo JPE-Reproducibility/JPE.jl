@@ -866,19 +866,19 @@ create_example_DAS(; name, id, journal)
 
 2. **Set up Python environment**:
    ```bash
-   pyenv install 3.13.5
-   pyenv virtualenv 3.13.5 jpe-env
-   pyenv local jpe-env
-   pip install -r requirements.txt
+   uv sync
    ```
+   This creates `.venv/` using the versions locked in `pyproject.toml`/`uv.lock`.
 
 3. **Configure Julia**:
    ```julia
-   ENV["PYTHON"] = "/Users/you/.pyenv/shims/python"
+   ENV["PYTHON"] = "/path/to/JPE.jl/.venv/bin/python"
    using Pkg
    Pkg.build("PyCall")
    Pkg.develop(path=".")
    ```
+   Restart any already-running Julia process afterwards — PyCall links the
+   interpreter path in-process at `using` time.
 
 4. **Set environment variables** (in `~/.zshrc` or `~/.config/fish/config.fish`):
    ```bash
@@ -1149,7 +1149,7 @@ end
 3. **Maintenance** - Official libs updated by Google/Dropbox
 4. **Time constraint** - Faster to integrate existing solutions
 
-**Trade-off**: Added Python dependency, but manageable with pyenv
+**Trade-off**: Added Python dependency, but manageable with uv
 
 ### Why R for Google Sheets?
 

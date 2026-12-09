@@ -1098,44 +1098,41 @@ export JULIA_RUNNER_ENV="/path/to/runner/environment"
 
 ### Python Installation
 
-JPE.jl uses Python for Dropbox and Gmail APIs.
+JPE.jl uses Python for Dropbox and Gmail APIs (plus `pymupdf`, used by
+PackageScanner.jl for PDF extraction via the same PyCall-bound interpreter).
 
-**Using pyenv** (recommended):
+**Using uv** (recommended):
 
 ```bash
-# Install pyenv
-brew install pyenv
-brew install pyenv-virtualenv
+# Install uv
+curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Set up shell (add to ~/.config/fish/config.fish or ~/.zshrc)
-# See: https://github.com/pyenv/pyenv#set-up-your-shell-environment-for-pyenv
-
-# Install Python with framework support (needed for PyCall)
-env PYTHON_CONFIGURE_OPTS="--enable-framework" pyenv install 3.13.5
-
-# Create virtual environment in JPE.jl directory
+# From the JPE.jl directory, sync the locked environment
+# (pyproject.toml / uv.lock pin exact versions; .python-version pins 3.13)
 cd /path/to/JPE.jl
-pyenv virtualenv 3.13.5 jpe-env
-
-# Activate and install dependencies
-pyenv activate jpe-env
-pip install -r requirements.txt
+uv sync
 ```
+
+This creates `.venv/` inside the JPE.jl checkout.
 
 ### Julia Installation
 
 **PyCall Configuration**:
 
-PyCall.jl must use the pyenv Python:
+PyCall.jl must use the uv-managed Python:
 
 ```julia
 # In Julia REPL, before using JPE
-ENV["PYTHON"] = "/Users/yourname/.pyenv/shims/python"
+ENV["PYTHON"] = "/path/to/JPE.jl/.venv/bin/python"
 
 # Then rebuild PyCall
 using Pkg
 Pkg.build("PyCall")
 ```
+
+Restart any already-running Julia process (REPL, runner service, etc.) after
+rebuilding — PyCall links the interpreter path in-process at `using` time, so
+an existing session keeps the old one until restarted.
 
 **Install JPE.jl**:
 
@@ -1197,9 +1194,8 @@ gh repo list JPE-Reproducibility
 
 ### First-Time Setup Checklist
 
-- [ ] Install Python with pyenv
-- [ ] Create virtual environment
-- [ ] Install Python requirements
+- [ ] Install uv
+- [ ] Run `uv sync` to create `.venv` with locked Python dependencies
 - [ ] Configure Julia PyCall to use correct Python
 - [ ] Set all environment variables
 - [ ] Authenticate Google APIs
@@ -1379,12 +1375,12 @@ python get_dbox_token.py
 
 **Solution**:
 ```bash
-# Verify pyenv environment
-pyenv which python
+# Verify uv-managed environment
+uv run python -c "import sys; print(sys.executable)"
 
 # Verify packages installed
-pip list | grep dropbox
-pip list | grep google-auth
+uv pip list | grep dropbox
+uv pip list | grep google-auth
 ```
 
 In Julia:
