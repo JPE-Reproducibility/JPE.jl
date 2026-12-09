@@ -319,6 +319,41 @@ function preprocess(paperID; which_round = nothing, max_pkg_size_gb = 10, max_fi
     rm(repoloc, recursive=true, force=true)
 end
 
+"""
+    preprocess_completed(paperID, round) -> Bool
+
+True iff preprocessing for `paperID` round `round` has actually *finished*,
+not just been initiated -- the distinction `preprocess()`'s two modes make
+necessary (JPE-Reproducibility/JPE.jl#61):
+
+- `preprocess_mode == "local"`: `preprocess()` runs synchronously, so this
+  is trivially `true` by the time it returns.
+- `preprocess_mode == "gh-runner"`: `preprocess()` only pushes a
+  `[trigger remote]` commit and returns immediately -- the actual fetch +
+  Stage A-D run happens later on the self-hosted runner. Same completion
+  predicate as `audit_gh_runner_backlog()`: the `replication-package/`
+  folder has actually landed on the `roundN` branch.
+
+Returns `false` (not an error) for a missing/unprocessable iteration row or
+an unset `preprocess_mode` -- "can't tell" is treated as "not done".
+"""
+function preprocess_completed(paperID, round)
+    iter_df = db_filter_iteration(paperID, round)
+    nrow(iter_df) == 1 || return false
+    iter = NamedTuple(iter_df[1, :])
+
+    ismissing(iter.preprocess_mode) && return false
+
+    if iter.preprocess_mode == "local"
+        return true
+    elseif iter.preprocess_mode == "gh-runner"
+        ismissing(iter.gh_org_repo) && return false
+        return gh_package_exists(iter.gh_org_repo, "round$(round)")
+    else
+        return false
+    end
+end
+
 
 function update_readme(filepath::String, gh_org_repo::String, new_header::String)
     lines = readlines(filepath)

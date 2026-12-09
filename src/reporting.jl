@@ -364,6 +364,19 @@ function calculate_days_in_status(paper)
         if nrow(iter) > 0 && !ismissing(iter[1, :date_arrived_from_authors])
             date_entered = iter[1, :date_arrived_from_authors]
         end
+    elseif status == "preprocessed"
+        # Query iterations table for date_preprocessed
+        iter = with_db() do con
+            DataFrame(DBInterface.execute(con, """
+                SELECT date_preprocessed
+                FROM iterations
+                WHERE paper_id = ? AND round = ?
+            """, (paper.paper_id, paper.round)))
+        end
+
+        if nrow(iter) > 0 && !ismissing(iter[1, :date_preprocessed])
+            date_entered = iter[1, :date_preprocessed]
+        end
     elseif status == "with_replicator"
         # Query iterations table for date_assigned_repl
         iter = with_db() do con
@@ -443,6 +456,8 @@ function determine_actor(status)
     elseif status == "with_author"
         return "Author"
     elseif status == "author_back_de"
+        return "Data Editor"
+    elseif status == "preprocessed"
         return "Data Editor"
     elseif status == "with_replicator"
         return "Replicator"

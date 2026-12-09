@@ -2,9 +2,14 @@
 
 """
 display list of cases which require DE's attention
+
+Three DE-owned queues, distinguishable by `:status` in the result:
+`"author_back_de"` (awaiting a `preprocess_pending()` decision),
+`"preprocessed"` (ready for `dispatch()`), and `"replicator_back_de"`
+(awaiting `de_process_waiting_reports()`).
 """
 function de_waiting()
-    p = db_filter_status("author_back_de","replicator_back_de")
+    p = db_filter_status("author_back_de","preprocessed","replicator_back_de")
     select(p,:paper_id,:paper_slug,:round,:surname_of_author, :status)
 end
 
@@ -73,32 +78,110 @@ end
 
 
 """
+    mark_preprocessed!(paperID, round)
+
+Transition `paperID` from `"author_back_de"` to `"preprocessed"`, setting
+`iterations.date_preprocessed`. Guarded by `update_paper_status`'s own
+`from_status` check, so calling this on a paper that isn't currently
+`"author_back_de"` errors instead of silently double-transitioning.
+"""
+function mark_preprocessed!(paperID, round)
+    update_paper_status(paperID, "author_back_de", "preprocessed") do con
+        DBInterface.execute(con, """
+        UPDATE iterations
+        SET date_preprocessed = ?
+        WHERE paper_id = ? AND round = ?
+        """, (today(), paperID, round))
+    end
+end
+
+"""
+    preprocess_pending(; kwargs...)
+
+Decoupled from `dispatch()`/`assign()` (JPE-Reproducibility/JPE.jl#61): walk
+every paper with status `"author_back_de"` and interactively offer to
+`preprocess()` it, exactly like `dispatch()` used to do inline -- just
+without also deciding a replicator in the same breath. Run this whenever
+(e.g. daily, alongside `monitor_file_requests()`), independently of when
+you later decide who to assign.
+
+For `preprocess_mode == "local"`, `preprocess()` returning means done, so
+status is bumped to `"preprocessed"` immediately. For `"gh-runner"` mode,
+`preprocess()` only triggers the remote run -- those rows deliberately stay
+`"author_back_de"` here; `reconcile_gh_runner_preprocessing()` picks up
+their completion later. `kwargs` are passed straight through to
+`preprocess()` (e.g. `run_checks`, `max_pkg_size_gb`).
+"""
+function preprocess_pending(; kwargs...)
+    rows = db_filter_status("author_back_de")
+
+    for r in eachrow(rows)
+        cid = case_id(r.journal,r.surname_of_author,r.paper_id,r.round)
+        dbox_path_full = get_dbox_loc(r.journal, r.paper_slug, r.round, full = false)
+        size_gb = dbox_get_folder_size(joinpath(dbox_path_full, "replication-package"))
+        println("preprocess $cid ($size_gb GB) ?")
+        yes_no_menu = RadioMenu(["Yes","No"])  # Default is first option
+        if request(yes_no_menu) == 1
+            preprocess(r.paper_id; kwargs...)
+
+            if preprocess_completed(r.paper_id, r.round)
+                mark_preprocessed!(r.paper_id, r.round)
+                @info "✓ $cid preprocessed"
+            else
+                @info "⏳ $cid dispatched to gh-runner -- will move to 'preprocessed' once the workflow completes (see reconcile_gh_runner_preprocessing())"
+            end
+        else
+            println("skipping $cid")
+        end
+    end
+end
+
+"""
+    reconcile_gh_runner_preprocessing()
+
+For every `"author_back_de"` paper whose current round was sent to
+gh-runner by `preprocess_pending()` (`iterations.preprocess_mode ==
+"gh-runner"`, not yet confirmed done), check `preprocess_completed()` and,
+if true, call `mark_preprocessed!`. Run periodically -- e.g. alongside
+`audit_gh_runner_backlog()` -- to pick up completions that happen after
+`preprocess_pending()` already returned.
+"""
+function reconcile_gh_runner_preprocessing()
+    rows = db_filter_status("author_back_de")
+    for r in eachrow(rows)
+        iter_df = db_filter_iteration(r.paper_id, r.round)
+        nrow(iter_df) == 1 || continue
+        iter = iter_df[1, :]
+
+        ismissing(iter.preprocess_mode) && continue
+        iter.preprocess_mode == "gh-runner" || continue
+
+        if preprocess_completed(r.paper_id, r.round)
+            mark_preprocessed!(r.paper_id, r.round)
+            @info "✓ $(r.paper_slug) round $(r.round) preprocessing completed on gh-runner -- marked preprocessed"
+        end
+    end
+end
+
+"""
 send packages to replicators
-this happens after authors submitted their packages via file request link
+
+Operates on papers already in `"preprocessed"` status (see
+`preprocess_pending()`/`reconcile_gh_runner_preprocessing()`,
+JPE-Reproducibility/JPE.jl#61) -- preprocessing itself is no longer decided
+here. Every row reaching this status, local or gh-runner, has already been
+confirmed complete by `preprocess_completed()`, so the package (and its
+README) is guaranteed to already be on the repo branch.
 """
 function dispatch()
-    rows = db_filter_status("author_back_de")
+    rows = db_filter_status("preprocessed")
 
     # p = papers
     for r in eachrow(rows)
         cid = case_id(r.journal,r.surname_of_author,r.paper_id,r.round)
         println("dispatch $cid ?")
-        yes_no_menu = RadioMenu(["Yes","No"])  # Default is first option 
+        yes_no_menu = RadioMenu(["Yes","No"])  # Default is first option
         if request(yes_no_menu) == 1
-            dbox_path_full = get_dbox_loc(r.journal, r.paper_slug, r.round, full = false)
-            size_gb = dbox_get_folder_size(joinpath(dbox_path_full, "replication-package"))
-            @info "$cid package size on dropbox: $size_gb GB"
-            println(">>> preprocess $cid ($size_gb GB) ?")
-            pp_menu = RadioMenu(["run full preprocess","fetch only (no checks)","skip - already preprocessed"])
-            pp_choice = request(pp_menu)
-            if pp_choice == 1
-                preprocess(r.paper_id)
-            elseif pp_choice == 2
-                preprocess(r.paper_id,run_checks = false)
-            else
-                println(">>> skipping preprocess for $cid (already done)")
-            end
-
             # Stage R (LLM README review, see readme_review.jl) is a separate paid
             # `claude` call and deliberately NOT part of preprocess()'s automatic
             # Stage A-D run -- ask here, right before assigning, so a "yes" means its
@@ -106,32 +189,14 @@ function dispatch()
             # checklist (see build_replicator_checklist) that gets linked in the
             # assignment email. A "no" or a failure here does not block assignment --
             # the checklist just degrades gracefully to "(not available)" for Stage R.
-            #
-            # BUT: "gh-runner" preprocess mode is asynchronous -- preprocess() just
-            # pushes a `[trigger remote]` commit and returns immediately, and the
-            # actual replication-package/ fetch happens later on the self-hosted
-            # runner. Stage R needs that package already on the repo branch (it
-            # looks for the README under replication-package/), so only offer the
-            # prompt when preprocessing was synchronous ("local"); for "gh-runner",
-            # just say so -- running Stage R here would just error on a README that
-            # hasn't landed yet.
-            preprocess_mode = let
-                it = db_filter_iteration(r.paper_id, r.round)
-                nrow(it) == 1 ? it[1, :preprocess_mode] : missing
-            end
-
-            if !ismissing(preprocess_mode) && preprocess_mode == "local"
-                println(">>> run Stage R (LLM README review, paid) for $cid before assigning?")
-                readme_review_menu = RadioMenu(["Yes", "No"])
-                if request(readme_review_menu) == 1
-                    try
-                        review_paper_readme(r.paper_id)
-                    catch e
-                        @warn "Stage R README review failed for $cid -- assigning without it" exception = e
-                    end
+            println(">>> run Stage R (LLM README review, paid) for $cid before assigning?")
+            readme_review_menu = RadioMenu(["Yes", "No"])
+            if request(readme_review_menu) == 1
+                try
+                    review_paper_readme(r.paper_id)
+                catch e
+                    @warn "Stage R README review failed for $cid -- assigning without it" exception = e
                 end
-            else
-                @info "preprocess_mode=$(preprocess_mode) for $cid -- skipping the Stage R prompt (gh-runner is async, package isn't on the repo branch yet). Once the workflow finishes (check audit_gh_runner_backlog()), run review_paper_readme(\"$(r.paper_id)\") manually before assigning."
             end
 
             assign(r.paper_id)  # needs to prompt for which replicator
@@ -173,8 +238,8 @@ function audit_gh_runner_backlog()
     out = DataFrame(paper_id=String[], round=Int[], gh_org_repo=String[], run_status=String[])
     for r in eachrow(rows)
         (ismissing(r.gh_org_repo) || ismissing(r.round)) && continue
-        branch = "round$(r.round)"
-        if !gh_package_exists(r.gh_org_repo, branch)
+        if !preprocess_completed(r.paper_id, r.round)
+            branch = "round$(r.round)"
             push!(out, (r.paper_id, r.round, r.gh_org_repo, gh_last_run_status(r.gh_org_repo, branch)))
         end
     end
@@ -543,7 +608,7 @@ function assign_replicators(paperID, selection)
     end
 
     # Update database entries using robust status update pattern
-    update_paper_status(paperID, "author_back_de", "with_replicator") do con
+    update_paper_status(paperID, "preprocessed", "with_replicator") do con
             # Send email
         if !isnothing(secondary_email)
             gmail_assign(primary_name, primary_email, caseID, download_url, repo_url,

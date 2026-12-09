@@ -1,4 +1,4 @@
-db_statuses() = ["new_arrival","with_replicator","replicator_back_de","author_back_de","with_author","acceptable_package","published_package"]
+db_statuses() = ["new_arrival","with_author","author_back_de","preprocessed","with_replicator","replicator_back_de","acceptable_package","published_package"]
 
 "replace missing with nothing"
 missnothing(x) = ismissing(x) ? nothing : x
@@ -331,12 +331,20 @@ function validate_paper_status(paperID)
             push!(issues, "Status is 'with_author' but date_arrived_from_authors is set")
         end
     elseif r.status == "author_back_de"
-        # Should have date_arrived_from_authors set but not date_assigned_repl
+        # Should have date_arrived_from_authors set but not date_preprocessed
         if ismissing(iter.date_arrived_from_authors)
             push!(issues, "Status is 'author_back_de' but date_arrived_from_authors is not set")
         end
+        if !ismissing(iter.date_preprocessed)
+            push!(issues, "Status is 'author_back_de' but date_preprocessed is set")
+        end
+    elseif r.status == "preprocessed"
+        # Should have date_preprocessed set but not date_assigned_repl
+        if ismissing(iter.date_preprocessed)
+            push!(issues, "Status is 'preprocessed' but date_preprocessed is not set")
+        end
         if !ismissing(iter.date_assigned_repl)
-            push!(issues, "Status is 'author_back_de' but date_assigned_repl is set")
+            push!(issues, "Status is 'preprocessed' but date_assigned_repl is set")
         end
     elseif r.status == "with_replicator"
         # Should have date_assigned_repl set but not date_completed_repl
@@ -433,6 +441,8 @@ function repair_paper_status(paperID)
         new_status = "replicator_back_de"
     elseif !ismissing(iter.date_assigned_repl) && ismissing(iter.date_completed_repl)
         new_status = "with_replicator"
+    elseif !ismissing(iter.date_preprocessed) && ismissing(iter.date_assigned_repl)
+        new_status = "preprocessed"
     elseif !ismissing(iter.date_arrived_from_authors) && ismissing(iter.date_assigned_repl)
         new_status = "author_back_de"
     elseif !ismissing(iter.date_with_authors) && ismissing(iter.date_arrived_from_authors)
@@ -440,7 +450,7 @@ function repair_paper_status(paperID)
     else
         new_status = "new_arrival"
     end
-    
+
     if new_status == old_status
         return (true, old_status, new_status, "Status is already correct")
     end
@@ -517,6 +527,8 @@ function set_status!(paperID; force_status = nothing, verbose = true)
             new_status = "replicator_back_de"
         elseif !ismissing(iter.date_assigned_repl) && ismissing(iter.date_completed_repl)
             new_status = "with_replicator"
+        elseif !ismissing(iter.date_preprocessed) && ismissing(iter.date_assigned_repl)
+            new_status = "preprocessed"
         elseif !ismissing(iter.date_arrived_from_authors) && ismissing(iter.date_assigned_repl)
             new_status = "author_back_de"
         elseif !ismissing(iter.date_with_authors) && ismissing(iter.date_arrived_from_authors)
@@ -568,6 +580,25 @@ function db_filter_status(status1::String,status2::String)
     end
     with_db() do con
         DBInterface.execute(con, "SELECT * FROM papers WHERE status = ? OR status = ?", (status1,status2,)) |> DataFrame
+    end
+end
+
+"""
+    db_filter_status(statuses::String...)
+
+Variadic form for 3+ statuses at once (e.g. `de_waiting()`'s three
+DE-owned queues: `"author_back_de"`, `"preprocessed"`, `"replicator_back_de"`).
+The existing 1-/2-arg methods above are more specific and still win
+dispatch for those arities, so this only kicks in for 3 or more.
+"""
+function db_filter_status(statuses::String...)
+    bad = filter(s -> s ∉ db_statuses(), statuses)
+    if !isempty(bad)
+        throw(ArgumentError("invalid status provided: $(join(bad, ", ")). needs to be one of $(db_statuses())"))
+    end
+    placeholders = join(fill("status = ?", length(statuses)), " OR ")
+    with_db() do con
+        DBInterface.execute(con, "SELECT * FROM papers WHERE $placeholders", statuses) |> DataFrame
     end
 end
 
@@ -698,6 +729,7 @@ function db_get_table_schema(table::String)
             "repl_comments" => Dict(:type => "VARCHAR", :constraints => ""),
             "date_with_authors" => Dict(:type => "DATE", :constraints => ""),
             "date_arrived_from_authors" => Dict(:type => "DATE", :constraints => ""),
+            "date_preprocessed" => Dict(:type => "DATE", :constraints => ""),
             "date_assigned_repl" => Dict(:type => "DATE", :constraints => ""),
             "date_completed_repl" => Dict(:type => "DATE", :constraints => ""),
             "date_decision_de" => Dict(:type => "DATE", :constraints => ""),
