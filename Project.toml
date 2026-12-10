@@ -33,10 +33,7 @@ TestItemRunner = "f8b46487-2199-4994-9208-9a1283c18c0a"
 Unicode = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
 
 [sources]
-# TODO: point at a tag/main once floswald/PackageScanner.jl#22 (issue #21) merges --
-# pinned to the feature branch for now since that's where run_claude_claims_extraction /
-# run_claude_crosscheck / compute_coverage / render_crosscheck_report / find_paper_pdf live.
-PackageScanner = {url = "https://github.com/floswald/PackageScanner.jl", rev = "feat/claims-crosscheck-helpers"}
+PackageScanner = {url = "https://github.com/floswald/PackageScanner.jl", rev = "main"}
 
 [compat]
 CSV = "0.10.15"
