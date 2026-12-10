@@ -109,6 +109,16 @@ const README_REVIEW_JSON_SCHEMA = """
 """
 
 """
+    stage_r_claude_config_dir()
+
+The `CLAUDE_CONFIG_DIR` of the `claude-jpe` shell alias (the JPE Claude
+account). Always `~/.claude-jpe`: an inherited `CLAUDE_CONFIG_DIR` is ignored
+on purpose, so a Julia session started from a personal shell can't send Stage R
+to the personal account.
+"""
+stage_r_claude_config_dir() = joinpath(homedir(), ".claude-jpe")
+
+"""
     build_claude_readme_review_cmd(readme_path::String, package_dir::String; effort = "high")
 
 The `Cmd` for the headless README-review call. Split out from
@@ -120,9 +130,8 @@ Unlike those two, this stays in JPE.jl rather than moving to
 PackageScanner.jl (see this repo's #54/#55): the Stage C/D helpers moved
 because their source had to be spliced into the generated
 `runner_precheck.jl` script, and Stage R is DE-triggered only, never
-spliced. It does reuse PackageScanner's `claude_binary` /
-`claude_jpe_config_dir` so all three stages resolve the same CLI and
-config dir.
+spliced. It reuses PackageScanner's `claude_binary`, but not its config
+dir: see `stage_r_claude_config_dir`.
 
 `effort` defaults to `"high"`, not Stage C/D's `"medium"`: the rubric asks
 for a long, multi-section, quote-and-cite review rather than a compact
@@ -156,12 +165,17 @@ function build_claude_readme_review_cmd(readme_path::String, package_dir::String
     the package checks in the rubric above.
     """
 
+    # `nothing` deletes the variable: any of these would take precedence over
+    # the config dir's login and bill a different account.
     addenv(
         `$bin -p $prompt
          --output-format json --tools Read,Glob,Grep --safe-mode --effort $effort
          --add-dir $package_dir
          --json-schema $README_REVIEW_JSON_SCHEMA`,
-        "CLAUDE_CONFIG_DIR" => PackageScanner.claude_jpe_config_dir(),
+        "CLAUDE_CONFIG_DIR" => stage_r_claude_config_dir(),
+        "ANTHROPIC_API_KEY" => nothing,
+        "ANTHROPIC_AUTH_TOKEN" => nothing,
+        "CLAUDE_CODE_OAUTH_TOKEN" => nothing,
     )
 end
 

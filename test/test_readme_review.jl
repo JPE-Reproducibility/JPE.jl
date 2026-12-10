@@ -77,7 +77,13 @@ end
 end
 
 @testset "build_claude_readme_review_cmd - flags, env, states README and package paths verbatim" begin
-    withenv("CLAUDE_CONFIG_DIR" => "/custom/claude-config") do
+    # a personal-account environment must not leak into the call
+    withenv(
+        "CLAUDE_CONFIG_DIR" => "/custom/claude-config",
+        "ANTHROPIC_API_KEY" => "sk-fake",
+        "ANTHROPIC_AUTH_TOKEN" => "fake",
+        "CLAUDE_CODE_OAUTH_TOKEN" => "fake",
+    ) do
         mktempdir() do dir
             readme_path = joinpath(dir, "README.md")
             write(readme_path, "# hi")
@@ -90,7 +96,10 @@ end
             @test occursin("--json-schema", cmd_str)
             @test occursin("review_markdown", cmd_str)
             @test occursin("edited_readme_markdown", cmd_str)
-            @test occursin("CLAUDE_CONFIG_DIR=/custom/claude-config", cmd_str)
+            @test "CLAUDE_CONFIG_DIR=$(joinpath(homedir(), ".claude-jpe"))" in cmd.env
+            @test !any(startswith("ANTHROPIC_API_KEY="), cmd.env)
+            @test !any(startswith("ANTHROPIC_AUTH_TOKEN="), cmd.env)
+            @test !any(startswith("CLAUDE_CODE_OAUTH_TOKEN="), cmd.env)
             @test occursin("--add-dir", cmd_str)
             @test occursin(readme_path, cmd_str)
             @test occursin(dir, cmd_str)
