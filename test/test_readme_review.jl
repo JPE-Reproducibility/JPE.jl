@@ -90,6 +90,7 @@ end
             cmd = JPE.build_claude_readme_review_cmd(readme_path, dir; effort = "high")
             cmd_str = string(cmd)
             @test occursin("--safe-mode", cmd_str)
+            @test cmd.exec[findfirst(==("--model"), cmd.exec) + 1] == "sonnet"
             @test occursin("Read", cmd_str)
             @test occursin("Glob", cmd_str)
             @test occursin("Grep", cmd_str)

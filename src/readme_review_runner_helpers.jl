@@ -169,7 +169,7 @@ function build_claude_readme_review_cmd(readme_path::String, package_dir::String
     # the config dir's login and bill a different account.
     addenv(
         `$bin -p $prompt
-         --output-format json --tools Read,Glob,Grep --safe-mode --effort $effort
+         --output-format json --tools Read,Glob,Grep --safe-mode --effort $effort --model sonnet
          --add-dir $package_dir
          --json-schema $README_REVIEW_JSON_SCHEMA`,
         "CLAUDE_CONFIG_DIR" => stage_r_claude_config_dir(),
