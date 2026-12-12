@@ -156,7 +156,13 @@ function with_jpe_test_db(f::Function; seed::Bool = true)
             paper_id  VARCHAR,
             round     INTEGER,
             journal   VARCHAR,
-            comments  VARCHAR
+            comments  VARCHAR,
+            timestamp TIMESTAMP,
+            email_of_replicator_1 VARCHAR,
+            email_of_replicator_2 VARCHAR,
+            hours_replicator_1    DOUBLE,
+            hours_replicator_2    DOUBLE,
+            is_success            BOOLEAN
         )
     """)
 

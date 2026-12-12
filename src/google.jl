@@ -637,8 +637,8 @@ function read_google_reports( ; append = true)
     db_write_backup("reports",df)
 
     if append
-        # Use both paper_id and round as the composite key for reports table
-        new_rows = db_append_new_df("reports", ["paper_id", "round"], df)
+        # paper_id + round + timestamp: several reports per paper/round are allowed (e.g. after reassign_replicator)
+        new_rows = db_append_new_df("reports", ["paper_id", "round", "timestamp"], df)
         return new_rows
     else
         return df
