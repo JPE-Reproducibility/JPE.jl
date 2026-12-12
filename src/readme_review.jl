@@ -47,6 +47,43 @@ function find_readme_in_dir(dir::String)
 end
 
 """
+    resolve_full_package_dir(dbox_pkg_dir::String) -> (dir::String, scratch::Bool)
+
+The COMPLETE replication package for Stage R to review, never the repo
+checkout: `repo/replication-package/` is filtered by the AEA-template
+`.gitignore` (no data file types, no `*.txt`), so a review pointed there
+reports `data/`, `LICENSE.txt` etc. as missing when the author supplied them.
+
+`dbox_pkg_dir` is the paper's local Dropbox `replication-package/` folder.
+If it already holds unpacked content (any subdirectory), returns it as is
+(`scratch = false`). Otherwise extracts every `.zip` in it to a fresh scratch
+directory (one subfolder per archive, via `zip_extract_to_scratch`) and
+returns that (`scratch = true`: caller deletes it). A folder of loose files
+and no zip is returned as is.
+"""
+function resolve_full_package_dir(dbox_pkg_dir::String)
+    isdir(dbox_pkg_dir) || error("replication package folder not found at $dbox_pkg_dir")
+    entries = filter(f -> !startswith(basename(f), ".") && basename(f) != "__MACOSX",
+                     readdir(dbox_pkg_dir; join = true))
+    any(isdir, entries) && return (dbox_pkg_dir, false)
+
+    zips = filter(f -> isfile(f) && endswith(lowercase(f), ".zip"), entries)
+    isempty(zips) && return (dbox_pkg_dir, false)
+
+    root = mktempdir()
+    try
+        for z in zips
+            s = zip_extract_to_scratch(z)
+            mv(s, joinpath(root, splitext(basename(z))[1]))
+        end
+    catch
+        rm(root; recursive = true, force = true)
+        rethrow()
+    end
+    return (root, true)
+end
+
+"""
     readme_review_source_text_path(readme_path::String, kind::Symbol) -> String
 
 Returns a path `run_claude_readme_review` can point `claude`'s `Read` tool
@@ -121,14 +158,22 @@ function review_paper_readme(paperID; round = nothing, force::Bool = false)
         return read(report_path, String)
     end
 
-    package_dir = joinpath(repo_path, "replication-package")
-    found = find_readme_in_dir(package_dir)
-    isnothing(found) && error("no README (.md/.txt/.pdf) found under $package_dir -- cannot run LLM README review")
-    readme_path, kind = found
-    source_path = readme_review_source_text_path(readme_path, kind)
-
-    review = run_claude_readme_review(source_path, package_dir)
-    kind == :pdf && rm(source_path, force = true)
+    # Review the full package from Dropbox, NOT repo/replication-package/
+    # (gitignored data/, LICENSE.txt etc. are absent there -- see
+    # resolve_full_package_dir).
+    dbox_pkg_dir = joinpath(ENV["JPE_DBOX_APPS"], r.journal, r.paper_slug, string(use_round), "replication-package")
+    package_dir, is_scratch = resolve_full_package_dir(dbox_pkg_dir)
+    review, readme_path = try
+        found = find_readme_in_dir(package_dir)
+        isnothing(found) && error("no README (.md/.txt/.pdf) found under $package_dir -- cannot run LLM README review")
+        readme_path, kind = found
+        source_path = readme_review_source_text_path(readme_path, kind)
+        review = run_claude_readme_review(source_path, package_dir)
+        kind == :pdf && rm(source_path, force = true)
+        review, readme_path
+    finally
+        is_scratch && rm(package_dir; recursive = true, force = true)
+    end
 
     usage_str = ismissing(review.usage) ? "" : " ($(join(("$k=$v" for (k, v) in review.usage), ", ")))"
     @info "README review cost for $paperID round $use_round: \$$(review.cost_usd)$usage_str"
