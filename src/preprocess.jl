@@ -908,8 +908,6 @@ function write_runner_script(repoloc::String, no_data_scan::Vector{String}; run_
                         cp(crosscheck_claims_path, joinpath(bundle_dir, "claims.json"))
                         write(joinpath(bundle_dir, "data_dependencies.md"),
                               PackageScanner.read_or_placeholder(joinpath(gen_dir, "report-data-dependencies.md"), "(not available)"))
-                        write(joinpath(bundle_dir, "readme_structure.md"),
-                              PackageScanner.read_or_placeholder(joinpath(gen_dir, "report-readme-structure.md"), "(not available)"))
                         write(joinpath(bundle_dir, "code_manifest.txt"),
                               PackageScanner.read_or_placeholder(joinpath(gen_dir, "program-files-manifest.csv"),
                                                    PackageScanner.read_or_placeholder(joinpath(gen_dir, "program-files.txt"), "(not available)")))

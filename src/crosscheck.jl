@@ -31,9 +31,8 @@ crosscheck an earlier round (e.g. round 1 while the paper has since moved to
 round 2).
 
 Requires `claims.json` (Stage C) to already exist in `generated/`; errors if
-not -- run `extract_paper_claims` first. `report-readme-structure.md` (Stage
-B) and `report-readme-review.md` (Stage R, see `review_paper_readme`) are
-both optional and degrade gracefully if absent -- run Stage R first if you
+not -- run `extract_paper_claims` first. `report-readme-review.md` (Stage R,
+see `review_paper_readme`) is optional and degrades gracefully if absent -- run Stage R first if you
 want its findings folded into this one's reasoning. Unlike PackageScanner's
 own checks, `report-readme-review.md` is written in full (not
 `cap_report_file!`-truncated, see `review_paper_readme`), so this always
@@ -62,8 +61,6 @@ function run_paper_crosscheck(paperID; round = nothing, force::Bool = false)
     cp(claims_path, joinpath(bundle_dir, "claims.json"))
     write(joinpath(bundle_dir, "data_dependencies.md"),
           PackageScanner.read_or_placeholder(joinpath(gen_dir, "report-data-dependencies.md"), "(not available)"))
-    write(joinpath(bundle_dir, "readme_structure.md"),
-          PackageScanner.read_or_placeholder(joinpath(gen_dir, "report-readme-structure.md"), "(not available)"))
     write(joinpath(bundle_dir, "readme_review.md"),
           PackageScanner.read_or_placeholder(joinpath(gen_dir, "report-readme-review.md"), "(not available)"))
     write(joinpath(bundle_dir, "code_manifest.txt"),

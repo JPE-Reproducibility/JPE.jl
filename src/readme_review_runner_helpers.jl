@@ -1,10 +1,7 @@
 
-# Stage R: LLM-based README review -- a deeper complement to PackageScanner's
-# deterministic `readme_structure_audit` (Stage B). Stage B's regex-based
-# section checklist/citation-proximity check is fast and free but shallow --
-# it can only tell you a section header exists, not whether the content is
-# actually adequate (e.g. "Software requirements" matched on a bare mention
-# of "Python" with no version, no package list, no lockfile). This runs the
+# Stage R: LLM-based README review. (It replaced PackageScanner's regex-based
+# README structure audit, "Stage B", which could only tell a section header
+# existed, not whether its content was adequate.) This runs the
 # actual README text, plus a Glob/Grep look at the replication package
 # itself, through a long review rubric via `claude -p`, mirroring Stage C/D's
 # budget-conscious shape (single turn, `--safe-mode`, read-only tools,
