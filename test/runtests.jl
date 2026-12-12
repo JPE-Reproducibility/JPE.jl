@@ -41,4 +41,5 @@ end
     include("test_report_capping.jl")
     include("test_readme_review.jl")
     include("test_replicator_checklist.jl")
+    include("test_safe_error.jl")
 end

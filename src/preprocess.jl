@@ -494,6 +494,7 @@ PROPOSAL.md for the full spec.
 function write_runner_script(repoloc::String, no_data_scan::Vector{String}; run_checks::Bool = true, do_claims::Bool = false,
                               do_crosscheck::Bool = false)
     report_capping_helpers_src = read(joinpath(@__DIR__, "report_capping_helpers.jl"), String)
+    safe_error_src = read(joinpath(@__DIR__, "safe_error.jl"), String)
     open(joinpath(repoloc, "runner_precheck.jl"), "w") do io
         write(io, """
         using YAML
@@ -501,6 +502,7 @@ function write_runner_script(repoloc::String, no_data_scan::Vector{String}; run_
         using JSON
         using Dates
 
+        $safe_error_src
         function rm_git(extract_dir)
             for (root, dirs, files) in walkdir(extract_dir)
                 if ".git" in dirs
@@ -804,11 +806,11 @@ function write_runner_script(repoloc::String, no_data_scan::Vector{String}; run_
                             end
                             @info "✓ Stage C claims extraction complete, cost \\\$\$(extraction.cost_usd)"
                         catch e
-                            @warn "Stage C claims extraction failed" exception=e
+                            @warn "Stage C claims extraction failed: \$(safe_error_summary(e))"
                             open(claims_report_path, "w") do rio
                                 println(rio, "# Stage C: Claims Extraction")
                                 println(rio, "")
-                                println(rio, "**Failed**: \$e")
+                                println(rio, "**Failed**: \$(safe_error_summary(e))")
                             end
                         finally
                             rm(flattened_path, force=true)
@@ -926,11 +928,11 @@ function write_runner_script(repoloc::String, no_data_scan::Vector{String}; run_
                         write(crosscheck_report_path, PackageScanner.render_crosscheck_report(verdicts, coverage, orphan_code_files))
                         @info "✓ Stage D crosscheck complete, cost \\\$\$(extraction.cost_usd), overall coverage \$(coverage["overall"])%"
                     catch e
-                        @warn "Stage D crosscheck failed" exception=e
+                        @warn "Stage D crosscheck failed: \$(safe_error_summary(e))"
                         open(crosscheck_report_path, "w") do rio
                             println(rio, "### Paper vs. Code/Data Crosscheck")
                             println(rio, "")
-                            println(rio, "**Failed**: \$e")
+                            println(rio, "**Failed**: \$(safe_error_summary(e))")
                         end
                     finally
                         rm(bundle_dir, recursive=true, force=true)
