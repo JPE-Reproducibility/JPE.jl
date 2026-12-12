@@ -113,3 +113,39 @@ end
         end
     end
 end
+
+@testset "resolve_full_package_dir - unpacked Dropbox folder used as is" begin
+    mktempdir() do dir
+        mkpath(joinpath(dir, "JPE_package", "data"))
+        write(joinpath(dir, "JPE_package", "LICENSE.txt"), "MIT")
+        write(joinpath(dir, "author - JPE_package.zip"), "not really a zip")
+        @test JPE.resolve_full_package_dir(dir) == (dir, false)
+    end
+end
+
+@testset "resolve_full_package_dir - zip-only folder extracted to scratch, data/ and LICENSE.txt included" begin
+    mktempdir() do dir
+        src = mktempdir()
+        mkpath(joinpath(src, "JPE_package", "data", "public"))
+        write(joinpath(src, "JPE_package", "data", "public", "x.csv"), "a,b\n1,2\n")
+        write(joinpath(src, "JPE_package", "LICENSE.txt"), "MIT")
+        write(joinpath(src, "JPE_package", "README.md"), "# readme")
+        run(`ditto -c -k --keepParent $(joinpath(src, "JPE_package")) $(joinpath(dir, "author - JPE_package.zip"))`)
+        write(joinpath(dir, ".DS_Store"), "")
+        pkg, is_scratch = JPE.resolve_full_package_dir(dir)
+        try
+            @test is_scratch
+            @test pkg != dir
+            @test isfile(joinpath(pkg, "author - JPE_package", "JPE_package", "data", "public", "x.csv"))
+            @test isfile(joinpath(pkg, "author - JPE_package", "JPE_package", "LICENSE.txt"))
+            @test JPE.find_readme_in_dir(pkg)[2] == :md
+        finally
+            rm(pkg; recursive = true, force = true)
+            rm(src; recursive = true, force = true)
+        end
+    end
+end
+
+@testset "resolve_full_package_dir - missing folder errors" begin
+    @test_throws ErrorException JPE.resolve_full_package_dir(joinpath(tempdir(), "no-such-pkg-dir-xyz"))
+end
