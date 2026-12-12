@@ -91,8 +91,10 @@ end
 Extract the `## Final Assessment` section verbatim from Stage R's
 `report-readme-review.md` under `gen_dir` (the rubric's own prompt ends
 every review there, with a verdict and prioritized fix list already
-written by the model). Returns a placeholder note if that report doesn't
-exist, or if it exists but has no such section.
+written by the model). Newer readme-review skill output (v0.1.0+) has no
+such section; for those, returns the header's `Verdict:` and `Findings:`
+lines plus every `**High**` finding bullet instead. Returns a placeholder
+note if the report doesn't exist, or if it has neither format.
 """
 function readme_review_checklist_section(gen_dir::String)
     path = joinpath(gen_dir, "report-readme-review.md")
@@ -100,8 +102,28 @@ function readme_review_checklist_section(gen_dir::String)
 
     content = read(path, String)
     m = match(r"(?s)## Final Assessment.*"i, content)
-    isnothing(m) && return "_(Stage R review found, but it has no \"## Final Assessment\" section)_"
-    return strip(m.match)
+    isnothing(m) || return strip(m.match)
+
+    # Newer readme-review skill output (v0.1.0+, Template v1.2) has no
+    # "## Final Assessment": the verdict and finding counts sit in a header
+    # bullet block ("- Verdict: ...", "- Findings: ..."), and findings are
+    # severity-tagged bullets ("- **High** — ...") under A/B/C sections.
+    verdict = match(r"(?m)^\s*-\s*Verdict:\s*(.+)$", content)
+    counts = match(r"(?m)^\s*-\s*Findings:\s*(.+)$", content)
+    high = [strip(l) for l in split(content, '\n') if occursin(r"^\s*-\s*\*\*High\*\*", l)]
+
+    (isnothing(verdict) && isnothing(counts) && isempty(high)) &&
+        return "_(Stage R review found, but it has neither a \"## Final Assessment\" section nor a Verdict/Findings summary)_"
+
+    io = IOBuffer()
+    isnothing(verdict) || println(io, "**Verdict:** ", strip(verdict.captures[1]))
+    isnothing(counts) || println(io, "\n**Findings:** ", strip(counts.captures[1]))
+    if !isempty(high)
+        println(io, "\nHigh-severity findings:\n")
+        foreach(l -> println(io, l), high)
+    end
+    println(io, "\nSee `generated/report-readme-review.md` for all findings.")
+    return strip(String(take!(io)))
 end
 
 """
