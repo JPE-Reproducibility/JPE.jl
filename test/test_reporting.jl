@@ -143,3 +143,66 @@ end
     @test ismissing(JPE._dv_retry_ratio(100, missing))
     @test ismissing(JPE._dv_retry_ratio(0, 0))
 end
+
+@testset "reassign: archived hours stay billable to the outgoing replicator" begin
+    with_jpe_test_db(seed = false) do
+        JPE.robust_db_operation() do con
+            DBInterface.execute(con, """
+                INSERT INTO iterations (
+                    paper_id, journal, paper_slug, round,
+                    replicator1, hours1, date_assigned_repl, date_completed_repl, is_success, comments
+                ) VALUES (
+                    '77777710', 'JPE', 'Author-77777710', 1,
+                    'old@example.com', 2.6, '2026-12-01', '2026-12-03', false, NULL
+                )
+            """)
+            DBInterface.execute(con, """
+                INSERT INTO reports (paper_id, round, timestamp, email_of_replicator_1, hours_replicator_1, is_success)
+                VALUES ('77777710', 1, '2026-12-03 20:47:08', 'old@example.com', 2.6, false)
+            """)
+
+            # reassignment: outgoing hours archived, live row reset and handed to the new replicator
+            n = JPE.archive_replicator_hours!(con, "77777710", 1, "old@example.com", missing)
+            @test n == 1
+            DBInterface.execute(con, """
+                UPDATE iterations SET replicator1 = 'new@example.com', date_assigned_repl = '2026-12-12'
+                WHERE paper_id = '77777710' AND round = 1
+            """)
+        end
+
+        it = JPE.db_filter_iteration("77777710", 1)
+        @test ismissing(it[1, :hours1])
+        @test ismissing(it[1, :date_completed_repl])
+        @test it[1, :replicator1] == "new@example.com"
+
+        # the stale report of the old replicator must not be re-processed over the reassignment
+        @test nrow(JPE.reports_to_process()) == 0
+
+        # old replicator is billable for 2.6h, new one has nothing yet
+        h = JPE.replicator_hours_worked()
+        @test nrow(h) == 1
+        @test h.replicator[1] == "old@example.com"
+        @test h.hours[1] == 2.6
+        @test h.source[1] == "prior"
+        @test JPE.paper_total_hours("77777710") == 2.6
+
+        # billing marks the archived row only, and it is skipped on rerun
+        JPE.db_mark_prior_billed!("77777710", 1, "old@example.com", "2026-Q4")
+        h2 = JPE.replicator_hours_worked()
+        @test !ismissing(h2.billed_at[1]) && h2.billed_period[1] == "2026-Q4"
+        @test nrow(JPE._billable_hours(h2, Date(2026,10,1), Date(2026,12,31))) == 0
+
+        # new replicator files a later report for the same paper/round: it is picked up
+        JPE.robust_db_operation() do con
+            DBInterface.execute(con, """
+                INSERT INTO reports (paper_id, round, timestamp, email_of_replicator_1, hours_replicator_1, is_success)
+                VALUES ('77777710', 1, '2026-12-14 10:00:00', 'new@example.com', 1.0, true)
+            """)
+        end
+        tp = JPE.reports_to_process()
+        @test nrow(tp) == 1 && tp.email_of_replicator_1[1] == "new@example.com"
+
+        # no hours logged: archiving is a no-op
+        @test JPE.robust_db_operation(con -> JPE.archive_replicator_hours!(con, "77777710", 1, "new@example.com", missing)) == 0
+    end
+end

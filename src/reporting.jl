@@ -680,13 +680,20 @@ end
 
 "total replicator hours logged for a paper, summed across all iterations/rounds"
 function paper_total_hours(paperID)
-    @chain db_df("iterations") begin
+    live = @chain db_df("iterations") begin
         subset(:paper_id => ByRow(==(paperID)))
         transform([:hours1, :hours2] .=> ByRow(passmissing(Float64)) .=> [:hours1, :hours2])
         transform([:hours1, :hours2] => ByRow((h1, h2) -> coalesce(h1, 0.0) + coalesce(h2, 0.0)) => :hours)
         _.hours
         sum
     end
+    live + paper_prior_hours(paperID)
+end
+
+"hours of replaced replicators archived for `paperID` (see `archive_replicator_hours!`)"
+function paper_prior_hours(paperID)
+    p = _prior_replicator_hours()
+    nrow(p) == 0 ? 0.0 : sum(p[p.paper_id .== paperID, :hours]; init = 0.0)
 end
 
 "get hours worked by replicator"
@@ -712,8 +719,34 @@ function replicator_hours_worked()
     end
     select!(x1, :date_completed_repl, :days_taken, :replicator1 => :replicator, :hours1 => :hours, :case_id, :comments,
             :paper_id, :round, :billed_at, :billed_period)
-    
-    append!(x1,x2)
+
+    append!(x1, x2)
+    x1.source .= "iterations"
+
+    # hours of replicators who were replaced via reassign_replicator()
+    x3 = _prior_replicator_hours()
+    nrow(x3) > 0 && append!(x1, x3)
+    x1
+end
+
+"hours archived by `reassign_replicator` (see `replicator_hours_prior`), shaped like `replicator_hours_worked()` rows"
+function _prior_replicator_hours()
+    p = robust_db_operation() do con
+        db_ensure_prior_hours_table!(con)
+        DataFrame(DBInterface.execute(con, """
+            SELECT p.paper_id, p.round, p.replicator, p.hours, p.date_assigned_repl,
+                   p.date_completed_repl, p.comments, p.billed_at, p.billed_period, i.journal, i.paper_slug
+            FROM replicator_hours_prior p
+            JOIN iterations i ON i.paper_id = p.paper_id AND i.round = p.round
+        """))
+    end
+    nrow(p) == 0 && return DataFrame()
+    transform!(p, :hours => ByRow(passmissing(Float64)) => :hours)
+    transform!(p, [:journal, :paper_slug, :round] => ByRow((x,y,z) -> get_case_id(x,y,z, fpath = false)) => :case_id)
+    transform!(p, [:date_assigned_repl, :date_completed_repl] => ByRow((x,y) -> y - x) => :days_taken)
+    p.source .= "prior"
+    select(p, :date_completed_repl, :days_taken, :replicator, :hours, :case_id, :comments,
+           :paper_id, :round, :billed_at, :billed_period, :source)
 end
 
 # TODO use github username as unique identifier because emails change over time.
@@ -818,13 +851,17 @@ function replicator_billing(; test_max_hours = 1.5, rate = 25.0, email = false, 
         r = subset(replicators_df, :email => ByRow(==(search_email)))
         (sheet_row, col_idx,next_invoice_num) = replicator_next_invoice(replicators_df,r.email[1])
 
-        invoice_table = select(g, Not([:replicator, :paper_id, :round, :billed_at, :billed_period]))
+        invoice_table = select(g, Not([:replicator, :paper_id, :round, :billed_at, :billed_period, :source]))
         gmail_send_invoice(r.name[1],r.email[1],invoice_table, test_max_hours,rate,EUR2USD,next_invoice_num,send = email)
         # updated invoice field + mark billed
         if email
             replicator_write_invoice(sheet_row,col_idx,string("INV-",next_invoice_num))
             for row in eachrow(g)
-                db_mark_billed!(row.paper_id, row.round, current)
+                if row.source == "prior"
+                    db_mark_prior_billed!(row.paper_id, row.round, row.replicator, current)
+                else
+                    db_mark_billed!(row.paper_id, row.round, current)
+                end
             end
         end
     end

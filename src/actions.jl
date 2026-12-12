@@ -657,6 +657,45 @@ end
 
 
 """
+    archive_replicator_hours!(con, paperID, round, rep1, rep2)
+
+Move the hours logged on the `iterations` row for (`paperID`, `round`) into
+`replicator_hours_prior` under `rep1`/`rep2` (the replicators who did the work),
+then clear the completion fields on the live row so the next replicator starts
+clean. No-op if no hours are logged. Returns the number of archived rows.
+Must run inside an open transaction on `con`.
+"""
+function archive_replicator_hours!(con, paperID, round, rep1, rep2)
+    db_ensure_prior_hours_table!(con)
+    it = DataFrame(DBInterface.execute(con, """
+        SELECT hours1, hours2, date_assigned_repl, date_completed_repl, comments, billed_at, billed_period
+        FROM iterations WHERE paper_id = ? AND round = ?
+    """, (paperID, round)))
+    nrow(it) == 1 || error("No iteration found for $paperID round $round")
+    r = it[1, :]
+    n = 0
+    for (rep, h) in ((rep1, r.hours1), (rep2, r.hours2))
+        (ismissing(rep) || isnothing(rep) || ismissing(h)) && continue
+        DBInterface.execute(con, """
+            INSERT INTO replicator_hours_prior
+            (paper_id, round, replicator, hours, date_assigned_repl, date_completed_repl, comments, billed_at, billed_period, archived_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (paperID, round, rep, Float64(h), r.date_assigned_repl, coalesce(r.date_completed_repl, today()),
+              r.comments, r.billed_at, r.billed_period, Dates.now()))
+        n += 1
+    end
+    if n > 0
+        DBInterface.execute(con, """
+            UPDATE iterations
+            SET hours1 = NULL, hours2 = NULL, date_completed_repl = NULL, is_success = NULL,
+                billed_at = NULL, billed_period = NULL
+            WHERE paper_id = ? AND round = ?
+        """, (paperID, round))
+    end
+    return n
+end
+
+"""
     reassign_replicator(paperID)
 
 Reassign the current round's replicator(s) for `paperID` to someone else —
@@ -667,7 +706,9 @@ paper to be in `author_back_de` status: it operates on a paper already
 handles an expired link), overwrites `replicator1`/`replicator2` for the
 current round, and sends a fresh assignment email to the newly selected
 replicator(s) only. The old replicator is not notified. The paper's `status`
-is left unchanged.
+is left unchanged. Hours already logged by the outgoing replicator(s) are
+archived in `replicator_hours_prior` (still billable to them) and the live
+iteration's completion fields are cleared.
 """
 function reassign_replicator(paperID)
     paper_row_df = db_filter_paper(paperID)
@@ -692,6 +733,9 @@ function reassign_replicator(paperID)
     # (from_status == to_status == current_status), so we get the same
     # transactional guarantees as assign_replicators without touching status.
     result = update_paper_status(paperID, current_status, current_status) do con
+        # keep the outgoing replicator(s)' logged hours payable, off the live row
+        archive_replicator_hours!(con, paperID, selection.current_round, old_replicator1, old_replicator2)
+
         if !isnothing(selection.secondary_email)
             gmail_assign(selection.primary_name, selection.primary_email, caseID, download_url, repo_url,
                         first2=selection.secondary_name, email2=selection.secondary_email, back=true)
@@ -876,14 +920,23 @@ end
 
 function reports_to_process()
     robust_db_operation() do con
+        db_ensure_prior_hours_table!(con)
         # This query finds reports that haven't been fully processed in iterations
         DataFrame(DBInterface.execute(con, """
             SELECT r.*
             FROM reports r
             LEFT JOIN iterations i ON r.paper_id = i.paper_id AND r.round = i.round
-            WHERE i.date_completed_repl IS NULL 
+            WHERE (i.date_completed_repl IS NULL
                OR i.replicator1 IS NULL
-               OR i.replicator1 <> r.email_of_replicator_1
+               OR i.replicator1 <> r.email_of_replicator_1)
+              -- ignore reports by replicators whose hours were archived on reassignment
+              AND NOT EXISTS (
+                  SELECT 1 FROM replicator_hours_prior p
+                  WHERE p.paper_id = r.paper_id AND p.round = r.round
+                    AND p.replicator = r.email_of_replicator_1)
+              -- only the latest report per paper/round counts
+              AND r.timestamp = (SELECT max(r2.timestamp) FROM reports r2
+                                 WHERE r2.paper_id = r.paper_id AND r2.round = r.round)
         """))
     end
 end

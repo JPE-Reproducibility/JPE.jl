@@ -178,6 +178,38 @@ function db_mark_billed!(paper_id, round, period)
 end
 
 
+"""
+Hours logged by a replicator who was later replaced via `reassign_replicator`.
+One row per (paper, round, replicator). Internal only; billing reads it via
+`replicator_hours_worked()`. Created on demand.
+"""
+function db_ensure_prior_hours_table!(con)
+    DBInterface.execute(con, """
+        CREATE TABLE IF NOT EXISTS replicator_hours_prior (
+            paper_id            VARCHAR,
+            round               INTEGER,
+            replicator          VARCHAR,
+            hours               NUMERIC,
+            date_assigned_repl  DATE,
+            date_completed_repl DATE,
+            comments            VARCHAR,
+            billed_at           TIMESTAMP,
+            billed_period       VARCHAR,
+            archived_at         TIMESTAMP
+        )
+    """)
+end
+
+"mark a replicator_hours_prior row as billed under `period`"
+function db_mark_prior_billed!(paper_id, round, replicator, period)
+    robust_db_operation() do con
+        DBInterface.execute(con, """
+            UPDATE replicator_hours_prior SET billed_at = ?, billed_period = ?
+            WHERE paper_id = ? AND round = ? AND replicator = ?
+        """, (Dates.now(), period, paper_id, round, replicator))
+    end
+end
+
 function db_rollback()
     with_db() do con
         DBInterface.execute(con, "ROLLBACK")
