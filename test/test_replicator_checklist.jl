@@ -102,10 +102,42 @@ end
     end
 end
 
-@testset "readme_review_checklist_section - no Final Assessment heading present" begin
+@testset "readme_review_checklist_section - neither format present" begin
     mktempdir() do gen_dir
         write(joinpath(gen_dir, "report-readme-review.md"), "# README Review\n\nsome content, no final section\n")
-        @test occursin("no \"## Final Assessment\" section", JPE.readme_review_checklist_section(gen_dir))
+        @test occursin("neither a \"## Final Assessment\" section", JPE.readme_review_checklist_section(gen_dir))
+    end
+end
+
+@testset "readme_review_checklist_section - new skill format (Verdict/Findings header, no Final Assessment)" begin
+    mktempdir() do gen_dir
+        write(joinpath(gen_dir, "report-readme-review.md"), """
+        # README Review (LLM)
+
+        # README review: README.md
+
+        - Skill: readme-review v0.1.0 · Template v1.2 · 2026-12-12
+        - Mode: edit (package available)
+        - Verdict: Close to the Template, but `data/` is missing.
+        - Findings: 1 High · 2 Medium · 1 Low
+
+        ## A. Structure
+
+        - **Medium** — no Controlled Randomness section.
+        - **Low** — Overview too long.
+
+        ## B. Content
+
+        - **High** — `data/` folder described but absent.
+        - **Medium** — `LICENSE.txt` missing.
+        """)
+        section = JPE.readme_review_checklist_section(gen_dir)
+        @test occursin("**Verdict:** Close to the Template", section)
+        @test occursin("**Findings:** 1 High · 2 Medium · 1 Low", section)
+        @test occursin("- **High** — `data/` folder described but absent.", section)
+        @test !occursin("**Medium**", section)
+        @test !occursin("Skill: readme-review", section)
+        @test occursin("report-readme-review.md", section)
     end
 end
 
