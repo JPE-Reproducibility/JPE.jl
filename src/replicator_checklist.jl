@@ -1,16 +1,14 @@
 
 # Replicator checklist: a deterministic (no LLM call) aggregator over
 # material the automated pipeline already produced for this paper --
-# Stage D's crosscheck verdicts, Stage B's README structure checklist,
-# Stage R's LLM README review, and the refine.ink referee review -- into
+# Stage D's crosscheck verdicts, Stage R's LLM README review, and the refine.ink referee review -- into
 # one short `report-replicator-checklist.md` the replicator can read first,
 # instead of a bare link to `large-reports/` and "go read everything".
 #
 # Several of those reports already contain their own prioritized signal for
 # free: Stage D's "Missing"/"Plausible" verdicts and `orphan_code_files` ARE
-# an attention list; Stage B's checklist already marks missing sections with
-# ❌; Stage R's rubric itself ends in "## Final Assessment" with a
-# prioritized fix list. This just extracts and restates those pieces --
+# an attention list; Stage R's review carries a verdict, finding counts
+# and severity-tagged findings. This just extracts and restates those pieces --
 # no new reasoning, no new cost. A synthesizing LLM pass across all of them
 # (to connect e.g. a Stage D "Missing" data-source claim to a Stage R
 # citation-vagueness flag about that same source) is a possible later
@@ -57,30 +55,6 @@ function crosscheck_checklist_section(gen_dir::String)
         for f in orphan_code_files
             println(io, "- `$f`")
         end
-    end
-    return String(take!(io))
-end
-
-"""
-    readme_structure_checklist_section(gen_dir::String) -> String
-
-Pull every `- ❌ ...` line (PackageScanner's own marker for a missing
-required README section) out of Stage B's `report-readme-structure.md`
-under `gen_dir`. Returns a placeholder note if that report doesn't exist.
-"""
-function readme_structure_checklist_section(gen_dir::String)
-    path = joinpath(gen_dir, "report-readme-structure.md")
-    isfile(path) || return "_(not available -- Stage B README structure audit hasn't run)_"
-
-    content = read(path, String)
-    missing_lines = [strip(replace(l, r"^- ❌ " => "")) for l in split(content, '\n') if occursin(r"^- ❌ ", l)]
-    isempty(missing_lines) && return "All required README sections were found by the structural checklist."
-
-    io = IOBuffer()
-    println(io, "The structural checklist flagged these required sections as missing:")
-    println(io)
-    for l in missing_lines
-        println(io, "- $l")
     end
     return String(take!(io))
 end
@@ -154,7 +128,7 @@ end
     build_replicator_checklist(paperID; round = nothing, force = false)
 
 Deterministic replicator-facing triage note: aggregates Stage D's crosscheck
-verdicts, Stage B's README structure checklist, Stage R's LLM README
+verdicts, Stage R's LLM README
 review, and the refine.ink referee digest into one short
 `report-replicator-checklist.md`, written into the paper's `generated/`
 folder -- no new `claude` call, just extraction of signal those steps
@@ -202,10 +176,6 @@ function build_replicator_checklist(paperID; round = nothing, force::Bool = fals
         println(io, "## Crosscheck: claims vs. package (Stage D)")
         println(io)
         println(io, crosscheck_checklist_section(gen_dir))
-        println(io)
-        println(io, "## README structure (Stage B)")
-        println(io)
-        println(io, readme_structure_checklist_section(gen_dir))
         println(io)
         println(io, "## README review (Stage R)")
         println(io)

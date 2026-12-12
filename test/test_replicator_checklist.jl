@@ -44,37 +44,6 @@ end
     end
 end
 
-@testset "readme_structure_checklist_section - not available when report missing" begin
-    mktempdir() do gen_dir
-        @test occursin("not available", JPE.readme_structure_checklist_section(gen_dir))
-    end
-end
-
-@testset "readme_structure_checklist_section - extracts missing sections only" begin
-    mktempdir() do gen_dir
-        write(joinpath(gen_dir, "report-readme-structure.md"), """
-        ### README Structure Audit
-
-        #### Required Section Checklist
-
-        - ✅ Data availability / sources: mentioned on line 4
-        - ❌ Software requirements: not found
-        - ❌ License / terms of use: not found
-        """)
-        section = JPE.readme_structure_checklist_section(gen_dir)
-        @test occursin("Software requirements: not found", section)
-        @test occursin("License / terms of use: not found", section)
-        @test !occursin("Data availability", section)
-    end
-end
-
-@testset "readme_structure_checklist_section - nothing missing" begin
-    mktempdir() do gen_dir
-        write(joinpath(gen_dir, "report-readme-structure.md"), "- ✅ Software requirements: mentioned on line 3\n")
-        @test occursin("All required README sections were found", JPE.readme_structure_checklist_section(gen_dir))
-    end
-end
-
 @testset "readme_review_checklist_section - not available when report missing" begin
     mktempdir() do gen_dir
         @test occursin("not available", JPE.readme_review_checklist_section(gen_dir))
