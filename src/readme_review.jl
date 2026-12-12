@@ -169,5 +169,5 @@ function review_paper_readme(paperID; round = nothing, force::Bool = false)
       git commit -m "LLM README review" && git push
     """
 
-    return review.review
+    return review.review_markdown
 end
