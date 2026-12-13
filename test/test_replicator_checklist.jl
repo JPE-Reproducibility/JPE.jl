@@ -126,3 +126,35 @@ end
     section = JPE.refine_checklist_section("done", missing, nothing)
     @test occursin("no digest recorded", section)
 end
+
+@testset "provenance_checklist_section - not available when provenance.json missing" begin
+    mktempdir() do gen_dir
+        @test occursin("not available", JPE.provenance_checklist_section(gen_dir))
+    end
+end
+
+@testset "provenance_checklist_section - high first, unbacked sources, medium with gaps, OK omitted" begin
+    mktempdir() do gen_dir
+        inp(file, c, d, gaps) = Dict("file" => file, "in_package" => true, "classification" => c, "source" => nothing,
+                                     "citation" => nothing, "access_detail" => d, "access_gaps" => gaps, "evidence" => "ev-$file")
+        data = Dict(
+            "inputs" => [
+                inp("data/raw.csv", "raw_cited", nothing, nothing),
+                inp("data/panel_clean.dta", "derived_no_upstream", nothing, nothing),
+                inp("data/bbg.dta", "restricted_simulated", "partial", "no tickers"),
+                inp("data/xwalk.csv", "restricted_simulated", "none", "identities confidential"),
+            ],
+            "sources_without_raw_input" => [Dict("source" => "IMF BoP", "issue" => "no code reads it")],
+            "summary" => "x",
+        )
+        write(joinpath(gen_dir, "provenance.json"), JSON.json(data))
+        s = JPE.provenance_checklist_section(gen_dir)
+        @test occursin("4 pipeline input(s) classified: 2 high, 1 medium; 1 cited source(s)", s)
+        @test occursin("ev-data/panel_clean.dta", s)
+        @test occursin("identities confidential", s)
+        @test occursin("IMF BoP", s)
+        @test occursin("no tickers", s)
+        @test !occursin("data/raw.csv", s)
+        @test first(findfirst("panel_clean", s)) < first(findfirst("bbg.dta", s))
+    end
+end

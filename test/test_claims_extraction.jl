@@ -266,3 +266,32 @@ end
         @test occursin("if false", content)
     end
 end
+
+@testset "write_runner_script - provenance block parses and is gated by do_provenance" begin
+    mktempdir() do repoloc
+        JPE.write_runner_script(repoloc, ["__MACOSX", "renv"]; run_checks = true, do_claims = true, do_provenance = true)
+        content = read(joinpath(repoloc, "runner_precheck.jl"), String)
+        parsed = Meta.parseall(content)
+        @test !(parsed isa Expr && parsed.head == :incomplete)
+        @test occursin("PackageScanner.run_claude_provenance(precheck_dir, gen_dir)", content)
+        @test occursin("PackageScanner.render_provenance_report", content)
+        @test occursin("provenance.json", content)
+        # set in both precheck branches (partial extraction and full)
+        @test count("precheck_dir = ", content) == 2
+        @test occursin("lineage_src = normpath(joinpath(precheck_dir, \"..\", \"generated\", \"data-lineage.md\"))", content)
+        # runs before Stage D and before the report-capping step
+        @test first(findfirst("PackageScanner.run_claude_provenance(", content)) < first(findfirst("PackageScanner.run_claude_crosscheck(bundle_dir)", content))
+        @test first(findfirst("run_claude_provenance", content)) < first(findfirst("routed = cap_and_route_reports!", content))
+        # every PackageScanner function the block calls exists
+        for f in (:run_claude_provenance, :render_provenance_report)
+            @test isdefined(JPE.PackageScanner, f)
+        end
+    end
+    mktempdir() do repoloc
+        JPE.write_runner_script(repoloc, ["__MACOSX", "renv"]; run_checks = true, do_claims = true)
+        content = read(joinpath(repoloc, "runner_precheck.jl"), String)
+        i = first(findfirst("Raw-data provenance", content))
+        j = first(findfirst("run_claude_provenance", content))
+        @test occursin("if false", content[i:j])
+    end
+end

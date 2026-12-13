@@ -1,6 +1,7 @@
 
 function preprocess(paperID; which_round = nothing, max_pkg_size_gb = 10, max_file_size_gb = 2, run_checks = true,
-                     run_claims_extraction::Union{Nothing,Bool} = nothing, run_crosscheck::Bool = true)
+                     run_claims_extraction::Union{Nothing,Bool} = nothing, run_crosscheck::Bool = true,
+                     run_provenance::Bool = false)
         
     # get row from "iterations"
     p = db_filter_paper(paperID)
@@ -221,7 +222,7 @@ function preprocess(paperID; which_round = nothing, max_pkg_size_gb = 10, max_fi
 
     # Create runner script
     write_runner_script(repoloc, no_data_scan, run_checks = run_checks, do_claims = do_claims,
-                         do_crosscheck = run_crosscheck && round == 1)
+                         do_crosscheck = run_crosscheck && round == 1, do_provenance = run_provenance)
 
     # git branches
     branch = gh_get_default_branch(r.gh_org_repo)
@@ -487,12 +488,23 @@ matching how Stage C's claims.json already gets committed. Requires
 claims.json to exist (i.e. `do_claims` must also be true and have succeeded);
 silently does nothing otherwise.
 
+If `do_provenance` is true, the script also runs the raw-data provenance
+stage (PackageScanner `run_claude_provenance`) right after the precheck,
+against the full unpacked package in the runner workspace (not the
+.gitignore-filtered commit) and the precheck's `generated/data-lineage.md`,
+plus `claims.json` data sources if Stage C produced them. Writes
+`generated/provenance.json` and `generated/report-provenance.md`. Off by
+default (`preprocess(...; run_provenance = true)` to enable) until it has
+been validated on more packages. Always re-runs when enabled (no skip on an
+existing `provenance.json`, which would be the previous round's, carried over
+on the round branch). Rerun by hand with `run_paper_provenance`.
+
 SECURITY UPGRADE PATH (dormant): to switch to password-protected download,
 re-enable the password block in this function and in preprocess(). See
 PROPOSAL.md for the full spec.
 """
 function write_runner_script(repoloc::String, no_data_scan::Vector{String}; run_checks::Bool = true, do_claims::Bool = false,
-                              do_crosscheck::Bool = false)
+                              do_crosscheck::Bool = false, do_provenance::Bool = false)
     report_capping_helpers_src = read(joinpath(@__DIR__, "report_capping_helpers.jl"), String)
     safe_error_src = read(joinpath(@__DIR__, "safe_error.jl"), String)
     open(joinpath(repoloc, "runner_precheck.jl"), "w") do io
@@ -832,6 +844,7 @@ function write_runner_script(repoloc::String, no_data_scan::Vector{String}; run_
                     dest_path, size_threshold_gb=max_file_size, interactive=false)
                 PackageScanner.precheck_package(pkg_dir, pre_manifest=manifest,
                                                 no_data_scan=$(no_data_scan))
+                precheck_dir = pkg_dir
             else
                 @info "Unzipping files in \$dest_path"
                 try
@@ -843,6 +856,7 @@ function write_runner_script(repoloc::String, no_data_scan::Vector{String}; run_
                 @info "Running precheck on \$dest_path"
                 PackageScanner.precheck_package(dest_path, no_data_scan=$(no_data_scan))
                 @info "✓ Precheck complete"
+                precheck_dir = dest_path
             end
 
             # ── Force-track classified code files even under `data/` dirs ─────
@@ -883,6 +897,44 @@ function write_runner_script(repoloc::String, no_data_scan::Vector{String}; run_
                     end
                 end
                 @info "✓ Wrote \$(length(rels)) path(s) to generated/force-add-files.txt"
+            end
+
+            # ── Raw-data provenance (PackageScanner provenance.jl) ─────────────
+            # Runs on the full unpacked package (precheck_dir, data files
+            # included -- the commit below is .gitignore-filtered) using the
+            # precheck's data-lineage.md and Stage C's claims.json data
+            # sources if present. Off unless preprocess(...; run_provenance=true).
+            if $(do_provenance)
+                gen_dir = joinpath(ENV["GITHUB_WORKSPACE"], "generated")
+                provenance_json_path = joinpath(gen_dir, "provenance.json")
+                provenance_report_path = joinpath(gen_dir, "report-provenance.md")
+                # No "already exists" skip: a round-N branch starts from round
+                # N-1's, so an existing provenance.json is the previous round's
+                # verdict on a package that has since been revised.
+                begin
+                    # precheck_package writes to <precheck_dir>/../generated, which in
+                    # partial-extraction mode is not the workspace generated/.
+                    lineage_src = normpath(joinpath(precheck_dir, "..", "generated", "data-lineage.md"))
+                    lineage_dst = joinpath(gen_dir, "data-lineage.md")
+                    if isfile(lineage_src) && lineage_src != normpath(lineage_dst)
+                        cp(lineage_src, lineage_dst; force=true)
+                    end
+                    try
+                        prov = PackageScanner.run_claude_provenance(precheck_dir, gen_dir)
+                        open(provenance_json_path, "w") do jio
+                            JSON.print(jio, prov.result, 2)
+                        end
+                        write(provenance_report_path, PackageScanner.render_provenance_report(prov.result))
+                        @info "✓ Provenance stage complete, cost \\\$\$(prov.cost_usd)"
+                    catch e
+                        @warn "Provenance stage failed: \$(safe_error_summary(e))"
+                        open(provenance_report_path, "w") do rio
+                            println(rio, "### Raw-Data Provenance")
+                            println(rio, "")
+                            println(rio, "**Failed**: \$(safe_error_summary(e))")
+                        end
+                    end
+                end
             end
 
             # ── Stage D: claims-vs-package crosscheck (JPE-Reproducibility/JPE.jl#38) ──

@@ -1,7 +1,7 @@
 
 # Replicator checklist: a deterministic (no LLM call) aggregator over
 # material the automated pipeline already produced for this paper --
-# Stage D's crosscheck verdicts, Stage R's LLM README review, and the refine.ink referee review -- into
+# Stage D's crosscheck verdicts, the raw-data provenance stage, Stage R's LLM README review, and the refine.ink referee review -- into
 # one short `report-replicator-checklist.md` the replicator can read first,
 # instead of a bare link to `large-reports/` and "go read everything".
 #
@@ -125,6 +125,58 @@ function refine_checklist_section(refine_status, refine_digest, refine_report_li
 end
 
 """
+    provenance_checklist_section(gen_dir::String) -> String
+
+Attention list from the raw-data provenance stage's `provenance.json` (if it
+exists under `gen_dir`): high-severity inputs (derived data with no upstream
+code, undocumented raw data, restricted data with no access route), cited
+sources no code reads, then medium items (incomplete access documentation,
+unclear) as one line each. Severity comes from
+`PackageScanner.provenance_severity`, same as the full report. Returns a
+placeholder note if the stage hasn't run.
+"""
+function provenance_checklist_section(gen_dir::String)
+    path = joinpath(gen_dir, "provenance.json")
+    isfile(path) || return "_(not available -- raw-data provenance stage hasn't run; see `run_paper_provenance`)_"
+
+    data = JSON.parsefile(path)
+    inputs = get(data, "inputs", [])
+    unbacked = get(data, "sources_without_raw_input", [])
+    sev = PackageScanner.provenance_severity
+    high = filter(i -> sev(i) == "High", inputs)
+    med = filter(i -> sev(i) == "Medium", inputs)
+
+    io = IOBuffer()
+    println(io, "$(length(inputs)) pipeline input(s) classified: $(length(high)) high, $(length(med)) medium; ",
+                "$(length(unbacked)) cited source(s) with no input in the code.")
+    println(io)
+    if isempty(high) && isempty(unbacked) && isempty(med)
+        println(io, "Every pipeline input traces to documented raw data.")
+    end
+    if !isempty(high) || !isempty(unbacked)
+        println(io, "Check first:")
+        println(io)
+        for i in high
+            gaps = something(get(i, "access_gaps", nothing), "")
+            println(io, "- **[$(i["classification"])]** `$(i["file"])`: ", isempty(gaps) ? i["evidence"] : gaps)
+        end
+        for u in unbacked
+            println(io, "- **[no input in code]** $(u["source"]): $(u["issue"])")
+        end
+        println(io)
+    end
+    if !isempty(med)
+        println(io, "Incomplete access documentation or unclear:")
+        println(io)
+        for i in med
+            gaps = something(get(i, "access_gaps", nothing), i["evidence"])
+            println(io, "- `$(i["file"])` ($(i["classification"])): $gaps")
+        end
+    end
+    return String(take!(io))
+end
+
+"""
     build_replicator_checklist(paperID; round = nothing, force = false)
 
 Deterministic replicator-facing triage note: aggregates Stage D's crosscheck
@@ -176,6 +228,10 @@ function build_replicator_checklist(paperID; round = nothing, force::Bool = fals
         println(io, "## Crosscheck: claims vs. package (Stage D)")
         println(io)
         println(io, crosscheck_checklist_section(gen_dir))
+        println(io)
+        println(io, "## Raw-data provenance")
+        println(io)
+        println(io, provenance_checklist_section(gen_dir))
         println(io)
         println(io, "## README review (Stage R)")
         println(io)
