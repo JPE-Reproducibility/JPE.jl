@@ -278,6 +278,7 @@ end
         @test occursin("provenance.json", content)
         # set in both precheck branches (partial extraction and full)
         @test count("precheck_dir = ", content) == 2
+        @test occursin("lineage_src = normpath(joinpath(precheck_dir, \"..\", \"generated\", \"data-lineage.md\"))", content)
         # runs before Stage D and before the report-capping step
         @test first(findfirst("PackageScanner.run_claude_provenance(", content)) < first(findfirst("PackageScanner.run_claude_crosscheck(bundle_dir)", content))
         @test first(findfirst("run_claude_provenance", content)) < first(findfirst("routed = cap_and_route_reports!", content))

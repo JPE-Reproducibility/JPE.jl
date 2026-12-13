@@ -495,8 +495,9 @@ against the full unpacked package in the runner workspace (not the
 plus `claims.json` data sources if Stage C produced them. Writes
 `generated/provenance.json` and `generated/report-provenance.md`. Off by
 default (`preprocess(...; run_provenance = true)` to enable) until it has
-been validated on more packages; skipped if `provenance.json` already
-exists. Rerun by hand with `run_paper_provenance`.
+been validated on more packages. Always re-runs when enabled (no skip on an
+existing `provenance.json`, which would be the previous round's, carried over
+on the round branch). Rerun by hand with `run_paper_provenance`.
 
 SECURITY UPGRADE PATH (dormant): to switch to password-protected download,
 re-enable the password block in this function and in preprocess(). See
@@ -907,9 +908,17 @@ function write_runner_script(repoloc::String, no_data_scan::Vector{String}; run_
                 gen_dir = joinpath(ENV["GITHUB_WORKSPACE"], "generated")
                 provenance_json_path = joinpath(gen_dir, "provenance.json")
                 provenance_report_path = joinpath(gen_dir, "report-provenance.md")
-                if isfile(provenance_json_path)
-                    @info "provenance.json already exists — skipping provenance re-run"
-                else
+                # No "already exists" skip: a round-N branch starts from round
+                # N-1's, so an existing provenance.json is the previous round's
+                # verdict on a package that has since been revised.
+                begin
+                    # precheck_package writes to <precheck_dir>/../generated, which in
+                    # partial-extraction mode is not the workspace generated/.
+                    lineage_src = normpath(joinpath(precheck_dir, "..", "generated", "data-lineage.md"))
+                    lineage_dst = joinpath(gen_dir, "data-lineage.md")
+                    if isfile(lineage_src) && lineage_src != normpath(lineage_dst)
+                        cp(lineage_src, lineage_dst; force=true)
+                    end
                     try
                         prov = PackageScanner.run_claude_provenance(precheck_dir, gen_dir)
                         open(provenance_json_path, "w") do jio

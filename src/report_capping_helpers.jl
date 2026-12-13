@@ -37,6 +37,7 @@ const REPORTS_NEVER_CAPPED = Set([
     "report-crosscheck.md",
     "report-readme-review.md",
     "report-replicator-checklist.md",
+    "report-provenance.md",
 ])
 
 """
