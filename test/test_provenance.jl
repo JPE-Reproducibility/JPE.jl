@@ -36,3 +36,15 @@ end
         @test !isfile(joinpath(work, "claims.json"))
     end
 end
+
+@testset "package_content_root - strips single-folder wrappers, stops at real content" begin
+    mktempdir() do root
+        inner = mkpath(joinpath(root, "Author - Package_X", "replication_package"))
+        mkpath(joinpath(root, "__MACOSX"))
+        write(joinpath(root, ".DS_Store"), "")
+        mkpath(joinpath(inner, "data")); write(joinpath(inner, "README.md"), "x")
+        @test JPE.package_content_root(root) == inner
+        # a folder with files and folders is already the root
+        @test JPE.package_content_root(inner) == inner
+    end
+end
