@@ -41,10 +41,11 @@ function run_paper_provenance(paperID; round = nothing, force::Bool = false)
 
     dbox_pkg_dir = joinpath(ENV["JPE_DBOX_APPS"], r.journal, r.paper_slug, string(use_round), "replication-package")
     package_dir, is_scratch = resolve_full_package_dir(dbox_pkg_dir)
+    content_dir = package_content_root(package_dir)
     work_dir = mktempdir()
     prov = try
-        provenance_inputs!(work_dir, package_dir, gen_dir)
-        PackageScanner.run_claude_provenance(package_dir, work_dir)
+        provenance_inputs!(work_dir, content_dir, gen_dir)
+        PackageScanner.run_claude_provenance(content_dir, work_dir)
     finally
         rm(work_dir; recursive = true, force = true)
         is_scratch && rm(package_dir; recursive = true, force = true)
@@ -87,4 +88,21 @@ function provenance_inputs!(work_dir::String, package_dir::String, gen_dir::Stri
     claims = joinpath(gen_dir, "claims.json")
     isfile(claims) && cp(claims, joinpath(work_dir, "claims.json"); force = true)
     return work_dir
+end
+
+"""
+    package_content_root(dir) -> String
+
+Descend from `dir` through folders that contain nothing but a single
+subfolder (ignoring dotfiles and `__MACOSX`), e.g. the per-archive scratch
+folder `resolve_full_package_dir` creates ("Author - Package_X/") and a
+zip's own top folder ("replication_package/"). Reported paths then start at
+the package's real content instead of carrying those wrappers.
+"""
+function package_content_root(dir::String)
+    while true
+        entries = filter(e -> !startswith(e, ".") && e != "__MACOSX", readdir(dir))
+        length(entries) == 1 && isdir(joinpath(dir, only(entries))) || return dir
+        dir = joinpath(dir, only(entries))
+    end
 end
