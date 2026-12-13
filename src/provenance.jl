@@ -5,7 +5,7 @@
 # `render_provenance_report`), so the generated runner_precheck.jl (see
 # write_runner_script, `do_provenance`) and this function call the same code.
 # This is for a DE-triggered run after the fact: a paper preprocessed before
-# the stage existed, or with `run_provenance = false` (the default), or a
+# the stage existed, or with `run_provenance = false`, or a
 # `force = true` redo.
 
 """

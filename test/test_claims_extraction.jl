@@ -267,6 +267,11 @@ end
     end
 end
 
+@testset "preprocess runs provenance by default" begin
+    src = read(joinpath(pkgdir(JPE), "src", "preprocess.jl"), String)
+    @test occursin("run_provenance::Bool = true", src)
+end
+
 @testset "write_runner_script - provenance block parses and is gated by do_provenance" begin
     mktempdir() do repoloc
         JPE.write_runner_script(repoloc, ["__MACOSX", "renv"]; run_checks = true, do_claims = true, do_provenance = true)

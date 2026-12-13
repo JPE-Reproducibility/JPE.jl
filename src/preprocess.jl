@@ -1,7 +1,7 @@
 
 function preprocess(paperID; which_round = nothing, max_pkg_size_gb = 10, max_file_size_gb = 2, run_checks = true,
                      run_claims_extraction::Union{Nothing,Bool} = nothing, run_crosscheck::Bool = true,
-                     run_provenance::Bool = false)
+                     run_provenance::Bool = true)
         
     # get row from "iterations"
     p = db_filter_paper(paperID)
@@ -493,9 +493,8 @@ stage (PackageScanner `run_claude_provenance`) right after the precheck,
 against the full unpacked package in the runner workspace (not the
 .gitignore-filtered commit) and the precheck's `generated/data-lineage.md`,
 plus `claims.json` data sources if Stage C produced them. Writes
-`generated/provenance.json` and `generated/report-provenance.md`. Off by
-default (`preprocess(...; run_provenance = true)` to enable) until it has
-been validated on more packages. Always re-runs when enabled (no skip on an
+`generated/provenance.json` and `generated/report-provenance.md`. `preprocess` turns it on by default
+(`preprocess(...; run_provenance = false)` to skip). Always re-runs when enabled (no skip on an
 existing `provenance.json`, which would be the previous round's, carried over
 on the round branch). Rerun by hand with `run_paper_provenance`.
 
@@ -903,7 +902,7 @@ function write_runner_script(repoloc::String, no_data_scan::Vector{String}; run_
             # Runs on the full unpacked package (precheck_dir, data files
             # included -- the commit below is .gitignore-filtered) using the
             # precheck's data-lineage.md and Stage C's claims.json data
-            # sources if present. Off unless preprocess(...; run_provenance=true).
+            # sources if present. On by default; preprocess(...; run_provenance=false) skips it.
             if $(do_provenance)
                 gen_dir = joinpath(ENV["GITHUB_WORKSPACE"], "generated")
                 provenance_json_path = joinpath(gen_dir, "provenance.json")
