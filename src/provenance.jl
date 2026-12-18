@@ -57,18 +57,32 @@ function run_paper_provenance(paperID; round = nothing, force::Bool = false)
     end
     write(report_path, PackageScanner.render_provenance_report(prov.result))
 
-    counts = PackageScanner.provenance_counts(prov.result["inputs"])
-    @info """
-    Provenance stage complete for $paperID round $use_round, cost \$$(prov.cost_usd):
-    $(counts["n_inputs"]) inputs, $(counts["by_severity"]["High"]) high, $(counts["by_severity"]["Medium"]) medium,
-    $(length(prov.result["sources_without_raw_input"])) cited source(s) with no input in the code.
+    @info provenance_log_message(paperID, use_round, prov.cost_usd, prov.result, report_path, repo_path)
+    return prov.result
+end
+
+"""
+    provenance_log_message(paperID, round, cost_usd, result, report_path, repo_path) -> String
+
+The summary logged after a manual provenance run. High/medium counts come from
+`PackageScanner.provenance_totals`, the same numbers as the report's verdict:
+per-input severities plus the package-level findings (cited sources with no
+input, imputation statement, random draws in data-construction code).
+"""
+function provenance_log_message(paperID, round, cost_usd, result::AbstractDict, report_path, repo_path)
+    t = PackageScanner.provenance_totals(result)
+    n_inputs = length(result["inputs"])
+    """
+    Provenance stage complete for $paperID round $round, cost \$$(cost_usd):
+    $(t["High"]) high, $(t["Medium"]) medium (same counts as the report's verdict) across $n_inputs input(s);
+    $(t["unbacked_sources"]) cited source(s) with no input in the code; imputation statement: $(t["imputation"]);
+    random draws in data-construction code: $(t["rng"]).
     Report at: $report_path
 
     Review it, then commit and push yourself:
       cd $repo_path && git add generated/provenance.json generated/report-provenance.md
       git commit -m "Raw-data provenance" && git push
     """
-    return prov.result
 end
 
 """

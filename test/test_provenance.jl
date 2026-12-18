@@ -48,3 +48,22 @@ end
         @test JPE.package_content_root(inner) == inner
     end
 end
+
+@testset "provenance_log_message - counts match the report verdict" begin
+    tr = Dict("archival_detail" => "none", "redistribution" => "unstated", "source_images" => "none",
+              "image_map" => "absent", "gaps" => nothing)
+    i = Dict{String,Any}("file" => "panel.dta", "in_package" => true, "classification" => "raw_generated",
+                         "source" => nothing, "citation" => nothing, "evidence" => "e", "transcription" => tr)
+    result = Dict{String,Any}("inputs" => [i], "summary" => "s",
+        "sources_without_raw_input" => [Dict("source" => "records", "issue" => "no input")],
+        "imputation_statement" => Dict("status" => "absent", "variables" => nothing, "evidence" => "silent"),
+        "rng_in_construction" => [])
+    msg = JPE.provenance_log_message("P1", 1, 0.15, result, "/r/report.md", "/repo")
+    # transcription High + unbacked source High; imputation absent with transcribed input = Medium
+    @test occursin("2 high, 1 medium", msg)
+    @test occursin("1 cited source(s) with no input", msg)
+    @test occursin("imputation statement: Medium", msg)
+    @test occursin("random draws in data-construction code: OK", msg)
+    @test occursin("\$0.15", msg)
+    @test occursin("❌ 2 high-severity", JPE.PackageScanner.render_provenance_report(result))
+end
