@@ -272,6 +272,41 @@ end
     @test occursin("run_provenance::Bool = true", src)
 end
 
+@testset "preprocess runs Stage E by default" begin
+    src = read(joinpath(pkgdir(JPE), "src", "preprocess.jl"), String)
+    @test occursin("run_plausibility::Bool = true", src)
+    @test occursin("do_plausibility = run_plausibility", src)
+end
+
+@testset "write_runner_script - Stage E block parses, is gated, and its report is never capped" begin
+    mktempdir() do repoloc
+        JPE.write_runner_script(repoloc, ["__MACOSX", "renv"]; run_checks = true, do_claims = true,
+                                do_provenance = true, do_plausibility = true)
+        content = read(joinpath(repoloc, "runner_precheck.jl"), String)
+        parsed = Meta.parseall(content)
+        @test !(parsed isa Expr && parsed.head == :incomplete)
+        @test occursin("PackageScanner.run_data_plausibility(precheck_dir, gen_dir;", content)
+        @test occursin("max_file_gb = vars[\"package_max_file_size_gb\"]", content)
+        @test occursin("no_data_scan = [\"__MACOSX\", \"renv\"]", content)
+        # runtime values stay escaped: interpolated by the runner, not here
+        @test occursin("\$(length(res)) file(s)", content)
+        # after provenance, before Stage D and before the report-capping step
+        i = first(findfirst("PackageScanner.run_data_plausibility(", content))
+        @test first(findfirst("PackageScanner.run_claude_provenance(", content)) < i
+        @test i < first(findfirst("PackageScanner.run_claude_crosscheck(bundle_dir)", content))
+        @test i < first(findfirst("routed = cap_and_route_reports!", content))
+    end
+    mktempdir() do repoloc
+        JPE.write_runner_script(repoloc, ["__MACOSX", "renv"]; run_checks = true)
+        content = read(joinpath(repoloc, "runner_precheck.jl"), String)
+        i = first(findfirst("Stage E: data plausibility", content))
+        j = first(findfirst("run_data_plausibility", content))
+        @test occursin("if false", content[i:j])
+    end
+    # data-editor-only report: never truncated and routed to the author-facing Dropbox folder
+    @test "report-data-plausibility.md" in JPE.REPORTS_NEVER_CAPPED
+end
+
 @testset "write_runner_script - provenance block parses and is gated by do_provenance" begin
     mktempdir() do repoloc
         JPE.write_runner_script(repoloc, ["__MACOSX", "renv"]; run_checks = true, do_claims = true, do_provenance = true)
