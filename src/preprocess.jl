@@ -1,7 +1,7 @@
 
 function preprocess(paperID; which_round = nothing, max_pkg_size_gb = 10, max_file_size_gb = 2, run_checks = true,
                      run_claims_extraction::Union{Nothing,Bool} = nothing, run_crosscheck::Bool = true,
-                     run_provenance::Bool = true)
+                     run_provenance::Bool = true, run_plausibility::Bool = true)
         
     # get row from "iterations"
     p = db_filter_paper(paperID)
@@ -222,7 +222,8 @@ function preprocess(paperID; which_round = nothing, max_pkg_size_gb = 10, max_fi
 
     # Create runner script
     write_runner_script(repoloc, no_data_scan, run_checks = run_checks, do_claims = do_claims,
-                         do_crosscheck = run_crosscheck && round == 1, do_provenance = run_provenance)
+                         do_crosscheck = run_crosscheck && round == 1, do_provenance = run_provenance,
+                         do_plausibility = run_plausibility)
 
     # git branches
     branch = gh_get_default_branch(r.gh_org_repo)
@@ -498,12 +499,24 @@ plus `claims.json` data sources if Stage C produced them. Writes
 existing `provenance.json`, which would be the previous round's, carried over
 on the round branch). Rerun by hand with `run_paper_provenance`.
 
+If `do_plausibility` is true, the script also runs Stage E, the data
+plausibility screen (PackageScanner `run_data_plausibility`), after the
+provenance stage. It loads every tabular data file of the full unpacked
+package, up to `package_max_file_size_gb` per file (larger files are listed
+as skipped), and uses `claims.json` for the reported-vs-computed checks if
+Stage C produced it. No LLM call. Writes `generated/report-data-plausibility.md`,
+which is for the data editor only: it is not included in the compiled
+report and is in `REPORTS_NEVER_CAPPED`, so it is never routed to the
+author-facing Dropbox large-reports folder. `preprocess` turns it on by
+default (`preprocess(...; run_plausibility = false)` to skip).
+
 SECURITY UPGRADE PATH (dormant): to switch to password-protected download,
 re-enable the password block in this function and in preprocess(). See
 PROPOSAL.md for the full spec.
 """
 function write_runner_script(repoloc::String, no_data_scan::Vector{String}; run_checks::Bool = true, do_claims::Bool = false,
-                              do_crosscheck::Bool = false, do_provenance::Bool = false)
+                              do_crosscheck::Bool = false, do_provenance::Bool = false,
+                              do_plausibility::Bool = false)
     report_capping_helpers_src = read(joinpath(@__DIR__, "report_capping_helpers.jl"), String)
     safe_error_src = read(joinpath(@__DIR__, "safe_error.jl"), String)
     open(joinpath(repoloc, "runner_precheck.jl"), "w") do io
@@ -932,6 +945,31 @@ function write_runner_script(repoloc::String, no_data_scan::Vector{String}; run_
                             println(rio, "")
                             println(rio, "**Failed**: \$(safe_error_summary(e))")
                         end
+                    end
+                end
+            end
+
+            # ── Stage E: data plausibility (PackageScanner data_plausibility.jl) ──
+            # Full unpacked package (precheck_dir), arithmetic only, no LLM.
+            # The report is for the data editor: kept out of the compiled
+            # report and never capped/routed to the author-facing Dropbox
+            # folder (REPORTS_NEVER_CAPPED). Runs before the capping step below.
+            if $(do_plausibility)
+                gen_dir = joinpath(ENV["GITHUB_WORKSPACE"], "generated")
+                plausibility_report_path = joinpath(gen_dir, "report-data-plausibility.md")
+                try
+                    t0 = time()
+                    res = PackageScanner.run_data_plausibility(precheck_dir, gen_dir;
+                        claims_path = joinpath(gen_dir, "claims.json"),
+                        no_data_scan = $(no_data_scan),
+                        max_file_gb = vars["package_max_file_size_gb"])
+                    @info "✓ Stage E data plausibility complete: \$(length(res)) file(s) in \$(round(time() - t0, digits = 1)) s"
+                catch e
+                    @warn "Stage E data plausibility failed: \$(safe_error_summary(e))"
+                    open(plausibility_report_path, "w") do rio
+                        println(rio, "### Data Plausibility / Forensic-Statistics Audit")
+                        println(rio, "")
+                        println(rio, "**Failed**: \$(safe_error_summary(e))")
                     end
                 end
             end
