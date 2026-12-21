@@ -140,3 +140,44 @@ end
     end
 
 end
+
+@testset "gh-runner run status reporting" begin
+    # parse_gh_run_info: output of gh_last_run_info's jq filter
+    r = JPE.parse_gh_run_info("queued 2026-12-21T09:18:22Z")
+    @test r.status == "queued"
+    @test r.created_at == DateTime(2026, 12, 21, 9, 18, 22)
+    @test JPE.parse_gh_run_info("").status == "none"
+    @test JPE.parse_gh_run_info("null null").status == "none"
+    @test JPE.parse_gh_run_info("in_progress").created_at === nothing
+
+    t0 = DateTime(2026, 12, 21, 9, 0, 0)
+    msg(status, created; now = t0 + Hour(8)) = JPE.gh_runner_pending_message("X round 1", status, created; now = now)
+
+    # queued for 8h -> runner offline warning
+    lvl, m = msg("queued", t0)
+    @test lvl == :warn
+    @test occursin("queued (created 8.0h ago)", m) && occursin("runner offline", m)
+
+    # queued only 10 minutes -> info, no offline claim
+    lvl, m = msg("queued", t0; now = t0 + Minute(10))
+    @test lvl == :info
+    @test !occursin("offline", m)
+
+    @test msg("in_progress", t0)[1] == :info
+    @test msg("queued", nothing)[1] == :info
+
+    # completed but package not on branch -> failed push etc.
+    lvl, m = msg("completed", t0)
+    @test lvl == :warn && occursin("failed push", m)
+
+    @test msg("unknown", nothing)[1] == :warn
+end
+
+@testset "gh-runner pending message: busy runner is not offline" begin
+    t0 = DateTime(2026, 12, 21, 9, 0, 0)
+    lvl, m = JPE.gh_runner_pending_message("X round 1", "queued", t0; runner_busy = true, now = t0 + Hour(8))
+    @test lvl == :info
+    @test occursin("busy", m) && !occursin("offline", m)
+    # not busy: same wait is flagged
+    @test JPE.gh_runner_pending_message("X round 1", "queued", t0; runner_busy = false, now = t0 + Hour(8))[1] == :warn
+end

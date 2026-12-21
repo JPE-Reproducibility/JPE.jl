@@ -148,6 +148,7 @@ if true, call `mark_preprocessed!`. Run periodically -- e.g. alongside
 """
 function reconcile_gh_runner_preprocessing()
     rows = db_filter_status("author_back_de")
+    pending = Tuple{String,Any}[]  # (label, gh_last_run_info) of dispatches not done yet
     for r in eachrow(rows)
         iter_df = db_filter_iteration(r.paper_id, r.round)
         nrow(iter_df) == 1 || continue
@@ -159,7 +160,17 @@ function reconcile_gh_runner_preprocessing()
         if preprocess_completed(r.paper_id, r.round)
             mark_preprocessed!(r.paper_id, r.round)
             @info "✓ $(r.paper_slug) round $(r.round) preprocessing completed on gh-runner -- marked preprocessed"
+        elseif !ismissing(iter.gh_org_repo)
+            push!(pending, ("$(r.paper_slug) round $(r.round)", gh_last_run_info(iter.gh_org_repo, "round$(r.round)")))
         end
+    end
+
+    # one runner works the queue serially: if any dispatch is running, a long
+    # "queued" on the others is just waiting, not a dead runner
+    runner_busy = any(p -> p[2].status == "in_progress", pending)
+    for (label, lastrun) in pending
+        level, msg = gh_runner_pending_message(label, lastrun.status, lastrun.created_at; runner_busy)
+        level == :warn ? @warn(msg) : @info(msg)
     end
 end
 

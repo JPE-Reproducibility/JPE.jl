@@ -161,7 +161,9 @@ self-hosted runner was offline), so the package never got downloaded and committ
 """
 function gh_package_exists(gh_org_repo::String, branch::String)::Bool
     try
-        read(`gh api repos/$gh_org_repo/contents/replication-package\?ref=$branch --jq .\[0\].name`, String)
+        # stderr silenced: a 404 here is the expected "not done yet" answer,
+        # not an error worth printing (it used to spam `gh: Not Found (HTTP 404)`)
+        read(pipeline(`gh api repos/$gh_org_repo/contents/replication-package\?ref=$branch --jq .\[0\].name`; stderr=devnull), String)
         true
     catch
         false
@@ -176,13 +178,71 @@ Status of the most recent GitHub Actions run on `branch` of `gh_org_repo`
 A run stuck on "queued" for a long time indicates the self-hosted runner is offline.
 """
 function gh_last_run_status(gh_org_repo::String, branch::String)::String
+    gh_last_run_info(gh_org_repo, branch).status
+end
+
+"""
+    gh_last_run_info(gh_org_repo::String, branch::String) -> NamedTuple
+
+`(status, created_at)` of the most recent GitHub Actions run on `branch`.
+`status` as in [`gh_last_run_status`](@ref); `created_at` is a UTC `DateTime`,
+or `nothing` when there is no run or the lookup failed.
+"""
+function gh_last_run_info(gh_org_repo::String, branch::String)
     try
-        out = chomp(read(`gh run list --repo $gh_org_repo --branch $branch --limit 1 --json status --jq ".[0].status"`, String))
-        isempty(out) ? "none" : out
+        out = chomp(read(pipeline(`gh run list --repo $gh_org_repo --branch $branch --limit 1 --json status,createdAt --jq '.[0] // empty | [.status, .createdAt] | join(" ")'`; stderr=devnull), String))
+        parse_gh_run_info(out)
     catch
-        "unknown"
+        (status = "unknown", created_at = nothing)
     end
 end
+
+"""
+    parse_gh_run_info(out::AbstractString) -> NamedTuple
+
+Parse `"<status> <createdAt>"` as printed by [`gh_last_run_info`](@ref)'s jq
+filter (e.g. `"queued 2026-12-21T09:18:22Z"`). Empty output (no runs) gives
+`status = "none"`.
+"""
+function parse_gh_run_info(out::AbstractString)
+    parts = split(strip(out))
+    (isempty(parts) || parts[1] == "null") && return (status = "none", created_at = nothing)
+    created = length(parts) >= 2 ? tryparse(DateTime, rstrip(parts[2], 'Z'), dateformat"yyyy-mm-ddTHH:MM:SS") : nothing
+    (status = String(parts[1]), created_at = created)
+end
+
+"""
+    gh_runner_pending_message(label, status, created_at; runner_busy = false, now = now(UTC), stale = Hour(1)) -> (Symbol, String)
+
+Log level and message for a gh-runner dispatch whose package has not landed
+yet. A run still `queued` for longer than `stale` while no other dispatch is
+`in_progress` (`runner_busy = false`) almost always means the self-hosted
+runner is down (see `ssh unito`, `launchctl kickstart`): `:warn`. With
+`runner_busy = true` the single runner is alive and working through the
+queue, so a long wait is `:info`. `created_at` is when the run was created
+(a rerun keeps it), hence the need for `runner_busy`.
+A recently queued or running job is `:info`. A completed run without the
+package on the branch (e.g. the results push failed) or an unknown status is
+`:warn`.
+"""
+function gh_runner_pending_message(label::AbstractString, status::AbstractString, created_at;
+                                   runner_busy::Bool = false,
+                                   now::DateTime = Dates.now(UTC), stale::Period = Hour(1))
+    age = created_at === nothing ? nothing : now - created_at
+    agestr = age === nothing ? "" : " (created $(round(Dates.value(age) / 3_600_000; digits = 1))h ago)"
+    if status == "queued" && runner_busy
+        return (:info, "$label: precheck run queued$agestr -- waiting for the runner (busy with another paper)")
+    elseif status == "queued" && age !== nothing && age > stale
+        return (:warn, "$label: precheck run queued$agestr -- self-hosted runner offline?")
+    elseif status in ("queued", "in_progress", "waiting", "pending")
+        return (:info, "$label: precheck run $status$agestr")
+    elseif status == "completed"
+        return (:warn, "$label: last precheck run completed but replication-package/ is not on the branch -- check the run (failed push?)")
+    else
+        return (:warn, "$label: no package on branch, last run status '$status'")
+    end
+end
+
 
 function gh_repo_exists(repo::String)::Bool
     try
