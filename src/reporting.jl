@@ -799,6 +799,11 @@ Iterations already billed (non-missing `billed_at`) are skipped unless `force_re
 this makes reruns for the same period idempotent instead of double-invoicing. Set `confirm=false`
 to skip the interactive Yes/No prompt (e.g. for tests or scripted runs).
 
+With `invoices=true` (default) each replicator also gets a pre-filled invoice
+(a Quarto .qmd plus a preview PDF, see [`replicator_invoice`](@ref)) written to `invoice_dir` (default
+`Dropbox/JPE/invoices/replicators/<current>`) and attached to the email; they
+only add their address and render it. Written in dry runs too, so you can inspect them.
+
 Passing an explicit `period_start`/`period_end` decouples invoicing from calendar quarters
 entirely — use this to split a quarter into two billing runs (an early cutoff, and a rollover
 run for the remaining days merged into the next period).
@@ -809,7 +814,9 @@ function replicator_billing(; test_max_hours = 1.5, rate = 25.0, email = false, 
                               period_start::Union{Nothing,Date} = nothing,
                               period_end::Union{Nothing,Date} = nothing,
                               force_rebill::Bool = false,
-                              confirm::Bool = true)
+                              confirm::Bool = true,
+                              invoices::Bool = true,
+                              invoice_dir::Union{Nothing,AbstractString} = nothing)
 
     rateUSD = rate * EUR2USD
     h, h_summary = _replicator_hours_summary(; test_max_hours, rate, EUR2USD)
@@ -852,7 +859,15 @@ function replicator_billing(; test_max_hours = 1.5, rate = 25.0, email = false, 
         (sheet_row, col_idx,next_invoice_num) = replicator_next_invoice(replicators_df,r.email[1])
 
         invoice_table = select(g, Not([:replicator, :paper_id, :round, :billed_at, :billed_period, :source]))
-        gmail_send_invoice(r.name[1],r.email[1],invoice_table, test_max_hours,rate,EUR2USD,next_invoice_num,send = email)
+        attachments = String[]
+        if invoices
+            fullname = strip(string(r.name[1], " ", coalesce(r.surname[1], "")))
+            push!(attachments, replicator_invoice(; outdir = something(invoice_dir, joinpath(REPLICATOR_INVOICE_DIR, current)),
+                fullname, email = r.email[1], invoice_number = next_invoice_num, date = today(),
+                period_start, period_end, jobs = g, rate, EUR2USD))
+            println("invoice: ", attachments[end])
+        end
+        gmail_send_invoice(r.name[1],r.email[1],invoice_table, test_max_hours,rate,EUR2USD,next_invoice_num,send = email, attachments = attachments)
         # updated invoice field + mark billed
         if email
             replicator_write_invoice(sheet_row,col_idx,string("INV-",next_invoice_num))

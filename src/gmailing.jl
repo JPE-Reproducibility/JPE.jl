@@ -229,8 +229,8 @@ function gmail_remote_replication_body(author_names,rep_names,caseID,download_ur
 end
 
 
-function gmail_send_invoice(first,email,invoicetable,capped,rate,EUR2USD,invoice; send = true)
-    rateUSD = round(rate * EUR2USD,digits = 2)
+function gmail_send_invoice(first,email,invoicetable,capped,rate,EUR2USD,invoice; send = true, attachments = [])
+    rateUSD = invoice_rate_usd(rate, EUR2USD)
     subject = "Your JPE Invoice details"
 
     # Custom styled HTML table
@@ -249,7 +249,7 @@ function gmail_send_invoice(first,email,invoicetable,capped,rate,EUR2USD,invoice
         Please let me know if there is anything wrong with that. You can bill $(Float64(sum(invoicetable.hours))) hours during this quarter at a rate of $(rate) Euros per hour (i.e. $(rateUSD) USD per hour). I am using today's exchange rate found on wise.com of 1 EUR = $(round(EUR2USD,digits = 2)) USD.
         <br>
         <br>
-        You should now fill in your invoice number: $invoice and the amount in USD: $(round(Float64(sum(invoicetable.hours)) * rateUSD, digits = 1)).
+        You should now fill in your invoice number: $invoice and the amount in USD: $(invoice_amount_usd(sum(invoicetable.hours), rate, EUR2USD)).$(isempty(attachments) ? "" : " I attach a pre-filled invoice as a Quarto file: please add your address at the top of the file, check the details, render it with <code>quarto render</code> and send me the resulting PDF.")
         <br>    
         <br>
         Thanks so much for your help with this project!
@@ -263,7 +263,7 @@ function gmail_send_invoice(first,email,invoicetable,capped,rate,EUR2USD,invoice
             to,
             subject,
             body,
-            []
+            attachments
         )
     else
         println(body)
