@@ -67,7 +67,7 @@ function replicator_invoice_qmd(; fullname, email, invoice_number, date::Date, p
     replicator-phone: ""
     replicator-email: $(JSON.json(String(email)))
     # ==== then run:  quarto render $(inv).qmd   (needs Quarto >= 1.4) ============
-    # ==== and email the resulting PDF back to the JPE Data Editor. ==============
+    # ==== and email the resulting PDF back the admin contact at JPE. ==============
     title: "Invoice $inv"
     format:
       typst:
