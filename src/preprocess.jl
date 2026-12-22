@@ -277,8 +277,7 @@ function preprocess(paperID; which_round = nothing, max_pkg_size_gb = 10, max_fi
         branch = chomp(read(Cmd(`git rev-parse --abbrev-ref HEAD`,dir = repoloc), String))
         commit_msg = run_checks ? "🚀 prechecks round $(round)" : "📁 setup only (no checks) round $(round)"
         cmd = """
-        git add .
-        [ -s generated/force-add-files.txt ] && while IFS= read -r f; do git add -f -- "\$f"; done < generated/force-add-files.txt
+        $(large_file_guard_sh())
         git commit -m '$commit_msg'
         git push origin $branch
         """
@@ -319,6 +318,31 @@ function preprocess(paperID; which_round = nothing, max_pkg_size_gb = 10, max_fi
     # * Delete local repo
     run(`chmod -R u+rwX $repoloc`)
     rm(repoloc, recursive=true, force=true)
+end
+
+"""
+    large_file_guard_sh(; limit_mb = 95) -> String
+
+Shell snippet that stages the results commit (`git add .` plus
+`generated/force-add-files.txt`) while keeping every file larger than
+`limit_mb` MiB out of it. GitHub rejects pushes containing a file over
+100 MB (GH001), and `.gitignore` only filters by extension, so e.g. Stata
+`.mmat` or extension-less simulation output slipped through and failed the
+whole push (Rouanet, Barkley, 2026-12-22). Large files go into
+`.git/info/exclude` (local to the clone, never committed), anchored to their
+path; force-added files over the limit are skipped too. Each excluded path
+is echoed as `skipping large file: /path`.
+
+Must be run from the repo root. The same lines live in JPEtemplate's
+`precheck.yml` "Commit and push results" step (gh-runner mode) -- keep them in sync.
+"""
+function large_file_guard_sh(; limit_mb::Integer = 95)
+    """
+    mkdir -p .git/info
+    find . -path ./.git -prune -o -type f -size +$(limit_mb)M -print | sed 's|^\\.||' | tee -a .git/info/exclude | sed 's|^|skipping large file: |'
+    git add .
+    [ -s generated/force-add-files.txt ] && while IFS= read -r f; do [ -n "\$(find "\$f" -size +$(limit_mb)M 2>/dev/null)" ] && continue; git add -f -- "\$f"; done < generated/force-add-files.txt
+    """
 end
 
 """

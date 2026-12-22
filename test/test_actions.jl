@@ -181,3 +181,28 @@ end
     # not busy: same wait is flagged
     @test JPE.gh_runner_pending_message("X round 1", "queued", t0; runner_busy = false, now = t0 + Hour(8))[1] == :warn
 end
+
+@testset "large_file_guard_sh keeps >limit files out of the commit" begin
+    sh = JPE.large_file_guard_sh()
+    @test occursin("-size +95M", sh) && occursin(".git/info/exclude", sh)
+    mktempdir() do d
+        run(Cmd(`git init -q`; dir = d))
+        mkpath(joinpath(d, "replication-package", "plus", "v"))
+        mkpath(joinpath(d, "generated"))
+        big = joinpath(d, "replication-package", "plus", "v", "vtf99.mmat")
+        open(io -> truncate(io, 96 * 1024^2), big, "w")          # sparse, 96 MiB
+        bigforced = joinpath(d, "replication-package", "data", "big.dta")
+        mkpath(dirname(bigforced)); open(io -> truncate(io, 96 * 1024^2), bigforced, "w")
+        write(joinpath(d, "replication-package", "main.do"), "display 1\n")
+        write(joinpath(d, ".gitignore"), "*.dta\n")
+        write(joinpath(d, "generated", "force-add-files.txt"), "replication-package/data/big.dta\n")
+        out = read(Cmd(`sh -c $sh`; dir = d), String)
+        staged = split(read(Cmd(`git diff --cached --name-only`; dir = d), String))
+        @test "replication-package/main.do" in staged
+        @test !("replication-package/plus/v/vtf99.mmat" in staged)
+        @test !("replication-package/data/big.dta" in staged)
+        @test occursin("skipping large file: /replication-package/plus/v/vtf99.mmat", out)
+    end
+    # smaller limit picks up smaller files
+    @test occursin("-size +1M", JPE.large_file_guard_sh(limit_mb = 1))
+end
