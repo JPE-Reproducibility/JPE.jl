@@ -918,6 +918,16 @@ function quarterly_budget_table(; test_max_hours = 1.5, rate = 25.0, EUR2USD = 1
     b
 end
 
+"""
+    replicator_next_invoice(df, email) -> (sheet_row, col_idx, next_invoice)
+
+Next invoice number for `email` from the replicators sheet `df`. Numbers look
+like `INV-PPPCCCC`: a 3-digit per-replicator prefix `PPP` and a 4-digit counter.
+A replicator with no invoice yet (empty cell, e.g. a new hire) starts a new
+series at the highest prefix in use + 1, counter 0001. The new number is also
+written into `df` (in memory) so a second new replicator billed in the same
+run gets the following prefix instead of the same one.
+"""
 function replicator_next_invoice(df, email)
     # Find the row in the dt
     row_idx = findfirst(==(email), df.email)
@@ -929,9 +939,16 @@ function replicator_next_invoice(df, email)
     # Calculate the actual sheet row (accounting for header)
     sheet_row = row_idx + 1
 
-    current_invoice = parse(Int,split(df[row_idx,:invoice], "-")[2])
-    next_invoice = current_invoice + 1
-    (sheet_row, col_idx,next_invoice)
+    inv = df[row_idx, :invoice]
+    next_invoice = if ismissing(inv) || isempty(strip(inv))
+        used = [parse(Int, split(x, "-")[2]) ÷ 10_000 for x in df.invoice if !ismissing(x) && !isempty(strip(x))]
+        isempty(used) && error("no existing invoice numbers to derive a prefix for $email from")
+        (maximum(used) + 1) * 10_000 + 1
+    else
+        parse(Int, split(inv, "-")[2]) + 1
+    end
+    df[row_idx, :invoice] = string("INV-", next_invoice)
+    (sheet_row, col_idx, next_invoice)
 end
 
 function replicator_write_invoice(sheet_row,col_idx,next_invoice)
