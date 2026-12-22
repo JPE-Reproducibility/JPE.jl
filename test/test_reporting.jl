@@ -206,3 +206,15 @@ end
         @test JPE.robust_db_operation(con -> JPE.archive_replicator_hours!(con, "77777710", 1, "new@example.com", missing)) == 0
     end
 end
+
+@testset "replicator_next_invoice" begin
+    df = DataFrame(email = ["a@x", "b@x", "new1@x", "new2@x"],
+                   invoice = Union{Missing,String}["INV-2520005", "INV-2720009", missing, ""])
+    @test JPE.replicator_next_invoice(df, "a@x") == (2, 2, 2520006)
+    @test JPE.replicator_next_invoice(df, "b@x") == (3, 2, 2720010)
+    # new replicators: fresh prefix above the highest in use, counter 0001, distinct per replicator
+    @test JPE.replicator_next_invoice(df, "new1@x") == (4, 2, 2730001)
+    @test JPE.replicator_next_invoice(df, "new2@x") == (5, 2, 2740001)
+    @test df.invoice[3] == "INV-2730001"
+    @test_throws ErrorException JPE.replicator_next_invoice(df, "nobody@x")
+end

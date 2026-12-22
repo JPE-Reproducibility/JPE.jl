@@ -37,6 +37,7 @@ end
     include("test_google.jl")
     include("test_actions.jl")
     include("test_nda.jl")
+    include("test_invoice.jl")
     include("test_zip.jl")
     include("test_claims_extraction.jl")
     include("test_provenance.jl")

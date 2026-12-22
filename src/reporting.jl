@@ -799,6 +799,11 @@ Iterations already billed (non-missing `billed_at`) are skipped unless `force_re
 this makes reruns for the same period idempotent instead of double-invoicing. Set `confirm=false`
 to skip the interactive Yes/No prompt (e.g. for tests or scripted runs).
 
+With `invoices=true` (default) each replicator also gets a pre-filled invoice
+(a Quarto .qmd plus a preview PDF, see [`replicator_invoice`](@ref)) written to `invoice_dir` (default
+`Dropbox/JPE/invoices/replicators/<current>`) and attached to the email; they
+only add their address and render it. Written in dry runs too, so you can inspect them.
+
 Passing an explicit `period_start`/`period_end` decouples invoicing from calendar quarters
 entirely — use this to split a quarter into two billing runs (an early cutoff, and a rollover
 run for the remaining days merged into the next period).
@@ -809,7 +814,9 @@ function replicator_billing(; test_max_hours = 1.5, rate = 25.0, email = false, 
                               period_start::Union{Nothing,Date} = nothing,
                               period_end::Union{Nothing,Date} = nothing,
                               force_rebill::Bool = false,
-                              confirm::Bool = true)
+                              confirm::Bool = true,
+                              invoices::Bool = true,
+                              invoice_dir::Union{Nothing,AbstractString} = nothing)
 
     rateUSD = rate * EUR2USD
     h, h_summary = _replicator_hours_summary(; test_max_hours, rate, EUR2USD)
@@ -852,7 +859,15 @@ function replicator_billing(; test_max_hours = 1.5, rate = 25.0, email = false, 
         (sheet_row, col_idx,next_invoice_num) = replicator_next_invoice(replicators_df,r.email[1])
 
         invoice_table = select(g, Not([:replicator, :paper_id, :round, :billed_at, :billed_period, :source]))
-        gmail_send_invoice(r.name[1],r.email[1],invoice_table, test_max_hours,rate,EUR2USD,next_invoice_num,send = email)
+        attachments = String[]
+        if invoices
+            fullname = strip(string(r.name[1], " ", coalesce(r.surname[1], "")))
+            push!(attachments, replicator_invoice(; outdir = something(invoice_dir, joinpath(REPLICATOR_INVOICE_DIR, current)),
+                fullname, email = r.email[1], invoice_number = next_invoice_num, date = today(),
+                period_start, period_end, jobs = g, rate, EUR2USD))
+            println("invoice: ", attachments[end])
+        end
+        gmail_send_invoice(r.name[1],r.email[1],invoice_table, test_max_hours,rate,EUR2USD,next_invoice_num,send = email, attachments = attachments)
         # updated invoice field + mark billed
         if email
             replicator_write_invoice(sheet_row,col_idx,string("INV-",next_invoice_num))
@@ -918,6 +933,16 @@ function quarterly_budget_table(; test_max_hours = 1.5, rate = 25.0, EUR2USD = 1
     b
 end
 
+"""
+    replicator_next_invoice(df, email) -> (sheet_row, col_idx, next_invoice)
+
+Next invoice number for `email` from the replicators sheet `df`. Numbers look
+like `INV-PPPCCCC`: a 3-digit per-replicator prefix `PPP` and a 4-digit counter.
+A replicator with no invoice yet (empty cell, e.g. a new hire) starts a new
+series at the highest prefix in use + 1, counter 0001. The new number is also
+written into `df` (in memory) so a second new replicator billed in the same
+run gets the following prefix instead of the same one.
+"""
 function replicator_next_invoice(df, email)
     # Find the row in the dt
     row_idx = findfirst(==(email), df.email)
@@ -929,9 +954,16 @@ function replicator_next_invoice(df, email)
     # Calculate the actual sheet row (accounting for header)
     sheet_row = row_idx + 1
 
-    current_invoice = parse(Int,split(df[row_idx,:invoice], "-")[2])
-    next_invoice = current_invoice + 1
-    (sheet_row, col_idx,next_invoice)
+    inv = df[row_idx, :invoice]
+    next_invoice = if ismissing(inv) || isempty(strip(inv))
+        used = [parse(Int, split(x, "-")[2]) ÷ 10_000 for x in df.invoice if !ismissing(x) && !isempty(strip(x))]
+        isempty(used) && error("no existing invoice numbers to derive a prefix for $email from")
+        (maximum(used) + 1) * 10_000 + 1
+    else
+        parse(Int, split(inv, "-")[2]) + 1
+    end
+    df[row_idx, :invoice] = string("INV-", next_invoice)
+    (sheet_row, col_idx, next_invoice)
 end
 
 function replicator_write_invoice(sheet_row,col_idx,next_invoice)
