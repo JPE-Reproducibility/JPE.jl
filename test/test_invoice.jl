@@ -49,3 +49,22 @@
         @info "skipping invoice render test (quarto/pdftotext missing)"
     end
 end
+
+@testset "invoice email points replicators to the JPE admin contact" begin
+    tab = DataFrame(case_id = ["JPE-X-1-R1"], hours = [2.0])
+    body = mktemp() do path, io
+        redirect_stdout(io) do
+            JPE.gmail_send_invoice("Ann", "ann@example.com", tab, 1.5, 25.0, 1.1765,
+                                   "INV-2600001"; send = false, attachments = ["x.qmd"])
+        end
+        close(io)
+        read(path, String)
+    end
+    @test occursin("send the resulting PDF to the JPE admin contact at $(JPE.jpe_admin_email())", body)
+    @test !occursin("send me", body)
+    qmd = JPE.replicator_invoice_qmd(; fullname = "Ann B", email = "ann@example.com",
+        invoice_number = 2600001, date = Date(2026, 12, 23),
+        period_start = Date(2026, 9, 15), period_end = Date(2026, 12, 23), jobs = DataFrame(case_id = ["JPE-X-1-R1"], hours = [2.0],
+        date_completed_repl = [Date(2026, 12, 1)]), rate = 25.0, EUR2USD = 1.1765)
+    @test occursin("to the JPE admin contact: $(JPE.jpe_admin_email())", qmd)
+end
