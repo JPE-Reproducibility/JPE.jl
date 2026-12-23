@@ -1,6 +1,8 @@
 
 
 JO_email() = haskey(ENV,"JPE_TEST") ? "florian.oswald@unito.it" : "jpe@press.uchicago.edu"
+"JPE office contact who receives replicator invoices (also printed on the invoice itself)"
+jpe_admin_email() = "amymarie@uchicago.edu"
 journal_manager_email() = haskey(ENV,"JPE_TEST") ? "florian.oswald@unito.it" : "cfritsch@uchicago.edu"
 author_email(mail::String) = haskey(ENV,"JPE_TEST") ? "florian.oswald@unito.it" : mail
 
@@ -249,7 +251,7 @@ function gmail_send_invoice(first,email,invoicetable,capped,rate,EUR2USD,invoice
         Please let me know if there is anything wrong with that. You can bill $(Float64(sum(invoicetable.hours))) hours during this quarter at a rate of $(rate) Euros per hour (i.e. $(rateUSD) USD per hour). I am using today's exchange rate found on wise.com of 1 EUR = $(round(EUR2USD,digits = 2)) USD.
         <br>
         <br>
-        You should now fill in your invoice number: $invoice and the amount in USD: $(invoice_amount_usd(sum(invoicetable.hours), rate, EUR2USD)).$(isempty(attachments) ? "" : " I attach a pre-filled invoice as a Quarto file: please add your address at the top of the file, check the details, render it with <code>quarto render</code> and send me the resulting PDF.")
+        You should now fill in your invoice number: $invoice and the amount in USD: $(invoice_amount_usd(sum(invoicetable.hours), rate, EUR2USD)).$(isempty(attachments) ? "" : " I attach a pre-filled invoice as a Quarto file: please add your address at the top of the file, check the details, render it with <code>quarto render</code> and send the resulting PDF to the JPE admin contact at $(jpe_admin_email()).")
         <br>    
         <br>
         Thanks so much for your help with this project!

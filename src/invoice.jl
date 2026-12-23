@@ -67,7 +67,7 @@ function replicator_invoice_qmd(; fullname, email, invoice_number, date::Date, p
     replicator-phone: ""
     replicator-email: $(JSON.json(String(email)))
     # ==== then run:  quarto render $(inv).qmd   (needs Quarto >= 1.4) ============
-    # ==== and email the resulting PDF back to the JPE Data Editor. ==============
+    # ==== and email the resulting PDF to the JPE admin contact: $(jpe_admin_email()) ==
     title: "Invoice $inv"
     format:
       typst:
@@ -90,7 +90,7 @@ function replicator_invoice_qmd(; fullname, email, invoice_number, date::Date, p
     5757 S. Woodlawn Avenue\\
     Chicago, IL 60637\\
     Mailing Address: 1126 E. 59th Street, Chicago, IL 60637\\
-    Phone: (773) 702-3478 · Email: amymarie@uchicago.edu
+    Phone: (773) 702-3478 · Email: $(jpe_admin_email())
 
     Esteban Rossi-Hansberg\\
     Head Editor, Journal of Political Economy\\
